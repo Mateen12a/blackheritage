@@ -68,6 +68,81 @@ const REASON_LABEL: Record<EmailReason, string> = {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-NG")} ${n === 1 ? one : many}`;
 
+/**
+ * Ready-made starts, so nobody faces a blank box. Each one writes a first
+ * draft from the event's own title and date and picks the people it is for;
+ * the organizer edits both before sending. The copy only says what is true
+ * of every event (no invented prices, deadlines or scarcity).
+ */
+type StarterAudience = "promote" | "holders" | "attended";
+type Starter = {
+  key: string;
+  label: string;
+  hint: string;
+  for: StarterAudience;
+  when: "upcoming" | "past";
+  subject: (t: string) => string;
+  message: (t: string, d: string) => string;
+  cta: string;
+};
+
+const STARTERS: Starter[] = [
+  {
+    key: "live",
+    label: "Tickets are live",
+    hint: "Everyone you can reach who doesn't have a ticket yet",
+    for: "promote",
+    when: "upcoming",
+    subject: (t) => `${t}: tickets are live`,
+    message: (t, d) =>
+      `You came through before, so you're hearing first.\n\n${t} is on ${d}, and tickets are on sale now.\n\nTap below to get yours.`,
+    cta: "Get tickets",
+  },
+  {
+    key: "earlybird",
+    label: "Early bird closing",
+    hint: "Everyone you can reach who doesn't have a ticket yet",
+    for: "promote",
+    when: "upcoming",
+    subject: (t) => `Early bird for ${t} closes soon`,
+    message: (t, d) =>
+      `Early bird tickets for ${t} (${d}) close soon. After that, the price goes up.\n\nIf you're coming, now is the cheapest time to lock it in.`,
+    cta: "Get early bird",
+  },
+  {
+    key: "update",
+    label: "Update for ticket holders",
+    hint: "Only people who already have tickets",
+    for: "holders",
+    when: "upcoming",
+    subject: (t) => `Update: ${t}`,
+    message: (t, d) => `A quick update for ${t} on ${d}.\n\n`,
+    cta: "See event",
+  },
+  {
+    key: "thanks",
+    label: "Thank you for coming",
+    hint: "People from this event you can still reach",
+    for: "attended",
+    when: "past",
+    subject: (t) => `Thank you for coming to ${t}`,
+    message: (t) =>
+      `Thank you for coming to ${t}. You made the night.\n\nWe're already planning the next one, and you'll be the first to hear.`,
+    cta: "See event",
+  },
+];
+
+function audienceFor(contacts: AudienceContact[], eventId: string, mode: StarterAudience): string[] {
+  return contacts
+    .filter((c) => {
+      const linked = c.eventIds.includes(eventId);
+      if (mode === "promote") return !linked;
+      if (mode === "holders") return linked && c.reasons.includes("guest");
+      return linked;
+    })
+    .map((c) => c.email);
+}
+
 export function OrganizerEmailPanel({ initialEventId }: { initialEventId?: string | null }) {
   const { toast } = useToast();
   const { data: audience, isLoading: audienceLoading, error: audienceError } = useEmailAudience();
@@ -104,12 +179,34 @@ export function OrganizerEmailPanel({ initialEventId }: { initialEventId?: strin
     });
   }, [audience, filter, eventFilter, query]);
 
-  // Arriving from an event's page: start with that event's reachable guests ticked.
+  // ── Starters ──
+  const [starter, setStarter] = useState<string>("");
+  const applyStarter = (st: Starter, forEventId: string) => {
+    const ev = audience?.events.find((e) => e.id === forEventId);
+    if (!audience || !ev) return;
+    const when = ev.date ? format(new Date(ev.date), "EEE d MMM") : "the day";
+    setStarter(st.key);
+    setSubject(st.subject(ev.title).slice(0, 120));
+    setMessage(st.message(ev.title, when));
+    setCtaLabel(st.cta);
+    setCtaUrl("");
+    setFilter("all");
+    setQuery("");
+    setEventFilter(st.for === "promote" ? "" : forEventId);
+    setSelected(new Set(audienceFor(audience.contacts, forEventId, st.for)));
+  };
+
+  // Arriving from an event's page: start with a ready draft for that event,
+  // already addressed to the right people, instead of an empty form.
   const seeded = useRef(false);
   useEffect(() => {
     if (seeded.current || !audience || !initialEventId) return;
     seeded.current = true;
-    setSelected(new Set(audience.contacts.filter((c) => c.eventIds.includes(initialEventId)).map((c) => c.email)));
+    const ev = audience.events.find((e) => e.id === initialEventId);
+    if (!ev) return;
+    const first = STARTERS.find((st) => st.when === (ev.upcoming ? "upcoming" : "past"));
+    if (first) applyStarter(first, initialEventId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audience, initialEventId]);
 
   // Drop selections that disappeared (removed contact, fresh unsubscribe).
@@ -226,7 +323,7 @@ export function OrganizerEmailPanel({ initialEventId }: { initialEventId?: strin
         </p>
         {quota && (
           <p className="mt-3 text-xs text-muted-ink">
-            <span className="font-semibold text-ink">{leftToday.toLocaleString("en-NG")}</span> of {quota.orgCap} sends left today
+            You can send up to {quota.orgCap} emails a day · <span className="font-semibold text-ink">{leftToday.toLocaleString("en-NG")}</span> left today
             {quota.queued > 0 && <> · {quota.queued.toLocaleString("en-NG")} waiting in line</>} · resets at {resetsAt}
           </p>
         )}
@@ -241,6 +338,78 @@ export function OrganizerEmailPanel({ initialEventId }: { initialEventId?: strin
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <div className="min-w-0 space-y-6">
+          {/* ── 0. Event + what you're sending ── */}
+          <section className="rounded-md border border-hairline bg-surface" aria-labelledby="email-start">
+            <div className="border-b border-hairline p-4 sm:p-5">
+              <h3 id="email-start" className="font-display text-lg font-bold text-ink">
+                What are you sending?
+              </h3>
+              <p className="mt-1 text-xs text-muted-ink">
+                Pick the event and a starting point. We write the first draft and pick the right people. You can change both.
+              </p>
+            </div>
+            <div className="space-y-4 p-4 sm:p-5">
+              <div className="space-y-1.5">
+                <Label htmlFor="email-event" className="text-xs text-muted-ink">
+                  Event
+                </Label>
+                <select
+                  id="email-event"
+                  value={eventId}
+                  onChange={(e) => {
+                    setEventId(e.target.value);
+                    setStarter("");
+                  }}
+                  className="h-10 w-full min-w-0 rounded-md border border-input bg-surface-2 px-3 text-sm text-ink"
+                >
+                  <option value="">No event (general news)</option>
+                  {(audience?.events || []).map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.title}
+                      {e.date ? ` · ${format(new Date(e.date), "d MMM")}` : ""}
+                      {e.status !== "published" ? " (not live)" : ""}
+                    </option>
+                  ))}
+                </select>
+                {chosenEvent && (
+                  <p className="text-xs text-muted-ink">
+                    The email shows the flyer, date, venue and a button straight to the ticket page.
+                    {chosenEvent.status !== "published" && " This event isn't live yet, so publish it before you send."}
+                  </p>
+                )}
+              </div>
+
+              {chosenEvent && audience && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Starting point">
+                  {STARTERS.filter((st) => st.when === (chosenEvent.upcoming ? "upcoming" : "past")).map((st) => {
+                    const n = audienceFor(audience.contacts, chosenEvent.id, st.for).length;
+                    const on = starter === st.key;
+                    return (
+                      <button
+                        key={st.key}
+                        type="button"
+                        onClick={() => applyStarter(st, chosenEvent.id)}
+                        aria-pressed={on}
+                        className={cn(
+                          "press min-w-0 rounded-md border p-3 text-left transition-colors",
+                          on ? "border-gold/60 bg-gold/10" : "border-hairline hover:border-gold/40",
+                        )}
+                      >
+                        <span className="flex items-center gap-1.5 text-sm font-medium text-ink">
+                          {on && <Check className="h-3.5 w-3.5 shrink-0 text-gold" aria-hidden="true" />}
+                          {st.label}
+                        </span>
+                        <span className="mt-1 block text-xs text-muted-ink">
+                          {st.hint} · <span className="tabular-nums text-ink">{plural(n, "person", "people")}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+
           {/* ── 1. Audience ── */}
           <section className="rounded-md border border-hairline bg-surface" aria-labelledby="email-who">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline p-4 sm:p-5">
@@ -396,33 +565,6 @@ export function OrganizerEmailPanel({ initialEventId }: { initialEventId?: strin
               <p className="mt-1 text-xs text-muted-ink">Each person sees “Hi” and their first name at the top.</p>
             </div>
             <div className="space-y-4 p-4 sm:p-5">
-              <div className="space-y-1.5">
-                <Label htmlFor="email-event" className="text-xs text-muted-ink">
-                  Feature an event (optional)
-                </Label>
-                <select
-                  id="email-event"
-                  value={eventId}
-                  onChange={(e) => setEventId(e.target.value)}
-                  className="h-10 w-full min-w-0 rounded-md border border-input bg-surface-2 px-3 text-sm text-ink"
-                >
-                  <option value="">No event</option>
-                  {(audience?.events || []).map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.title}
-                      {e.date ? ` · ${format(new Date(e.date), "d MMM")}` : ""}
-                      {e.status !== "published" ? " (not live)" : ""}
-                    </option>
-                  ))}
-                </select>
-                {chosenEvent && (
-                  <p className="text-xs text-muted-ink">
-                    Adds the flyer, date, venue and a button straight to the ticket page.
-                    {chosenEvent.status !== "published" && " This event isn't live yet, so publish it before you send."}
-                  </p>
-                )}
-              </div>
-
               <div className="space-y-1.5">
                 <div className="flex items-baseline justify-between gap-2">
                   <Label htmlFor="email-subject" className="text-xs text-muted-ink">
