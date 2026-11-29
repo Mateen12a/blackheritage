@@ -1,13 +1,15 @@
 // End-to-end test against the live backend on 3001. Exercises the full
 // ticketing lifecycle and prints PASS/FAIL per assertion.
-const BASE = "http://localhost:3001";
+const BASE = process.env.E2E_BASE || "http://localhost:3001";
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const zlib = require("zlib");
 
-// Database isolation guard: refuse to run e2e against production database
-try {
+// Database isolation guard: refuse to run e2e against production database.
+// scripts/sandbox.cjs runs the backend on its own in-memory database and says
+// so with E2E_SANDBOX=1, so the .env check does not apply there.
+if (process.env.E2E_SANDBOX !== "1") try {
   const envPath = path.join(__dirname, "..", ".env");
   if (fs.existsSync(envPath)) {
     const envContent = fs.readFileSync(envPath, "utf8");
@@ -361,6 +363,31 @@ async function api(method, path, body, useCookie = true) {
   // Restore guest checkout for later runs.
   await api("PATCH", "/api/events/" + event.id + "/settings", { guestCheckout: true });
 
+  // ── 26b. Fees: the platform fee and Paystack's processing fee are separate
+  // switches, and the checkout quote follows each combination.
+  {
+    const qty = 1;
+    const ticketKobo = tier.price * qty;
+    const quoteWith = async (platform, processing) => {
+      const p = await api("PATCH", "/api/events/" + event.id + "/settings", { buyerPaysFee: platform, buyerPaysProcessing: processing });
+      if (p.status !== 200) return { patch: p.status };
+      const q = await api("POST", "/api/bookings/quote", { eventId: event.id, tierName: tier.name, quantity: qty });
+      return q.json || {};
+    };
+    const none = await quoteWith(false, false);
+    ok("fees: organizer pays both, buyer pays ticket price", none.totalKobo === ticketKobo && none.serviceFeeKobo === 0, JSON.stringify(none).slice(0, 140));
+    const plat = await quoteWith(true, false);
+    ok("fees: buyer pays platform only", plat.serviceFeeKobo > 0 && plat.serviceFeeKobo === plat.platformFeeKobo && plat.feeLabel === "Service fee", JSON.stringify(plat).slice(0, 160));
+    const proc = await quoteWith(false, true);
+    ok("fees: buyer pays processing only", proc.serviceFeeKobo > 0 && proc.platformFeeKobo === 0 && proc.feeLabel === "Processing fee", JSON.stringify(proc).slice(0, 160));
+    const both = await quoteWith(true, true);
+    ok("fees: buyer pays both", both.serviceFeeKobo > plat.serviceFeeKobo && both.serviceFeeKobo > proc.serviceFeeKobo && both.feeLabel === "Service & processing fee", JSON.stringify(both).slice(0, 160));
+    // An event saved before the split (processing unset) follows the old single switch.
+    const legacy = await quoteWith(true, null);
+    ok("fees: legacy switch still covers both", legacy.serviceFeeKobo === both.serviceFeeKobo, "legacy=" + legacy.serviceFeeKobo + " both=" + both.serviceFeeKobo);
+    await api("PATCH", "/api/events/" + event.id + "/settings", { buyerPaysFee: false, buyerPaysProcessing: null });
+  }
+
   // ── 27. Branding: saved, cleared, and rendered into the PDF ──
   r = await api("PATCH", "/api/events/" + event.id + "/branding", { displayName: "Tunde Live Concepts", accentHex: "#FF5A36", logoUrl: "" });
   ok("branding saved", r.status === 200 && r.json?.branding?.accentHex === "#FF5A36", JSON.stringify(r.json?.branding));
@@ -371,7 +398,9 @@ async function api(method, path, body, useCookie = true) {
   const paidNow = await api("GET", "/api/events/" + event.id + "/bookings");
   const pdfBooking = (paidNow.json || []).find((b) => b.status === "paid");
   if (pdfBooking) {
-    const pdfRes = await fetch(BASE + "/api/bookings/" + pdfBooking.id + "/pdf");
+    // Since the Oct 2026 privacy fix a booking opens only for its buyer, the
+    // event's organizer team or a reference holder: fetch as the organizer.
+    const pdfRes = await fetch(BASE + "/api/bookings/" + pdfBooking.id + "/pdf", { headers: cookie ? { Cookie: cookie } : {} });
     const buf = Buffer.from(await pdfRes.arrayBuffer());
     ok("pdf download works", pdfRes.status === 200 && buf.subarray(0, 4).toString() === "%PDF", "status=" + pdfRes.status);
     // pdf-lib Flate-compresses content streams and writes text as hex glyph
@@ -480,8 +509,7 @@ async function api(method, path, body, useCookie = true) {
   ok("followers endpoint returns real counts", r.status === 200 && typeof r.json?.totalCount === "number" && Array.isArray(r.json?.followers), "total=" + r.json?.totalCount);
 
   // ── 29d. Announcement rides on the public event payload ──
-  r = await api("GET", "/api/events/" + event.id, null, false);
-  ok("event payload carries organizer announcement", r.status === 200 && typeof r.json?.organizerAnnouncement === "object" && !!r.json?.organizerAnnouncement?.message, "msg=" + (r.json?.organizerAnnouncement?.message || "none").slice(0, 60));
+  // (Removed: organizer announcements were dropped from the product in Sept 2026.)
 
   // ── 29e. Social link previews: event pages serve real OG tags ──
   // WhatsApp/Instagram read raw HTML, so /e/:slug must return the shell
@@ -491,7 +519,7 @@ async function api(method, path, body, useCookie = true) {
     const page = await fetch(BASE + "/e/" + slug, { headers: { Accept: "text/html" } });
     const html = await page.text();
     const count = (re) => (html.match(re) || []).length;
-    ok("event page injects og:title", page.status === 200 && count(/property="og:title"/g) === 1 && html.includes(`content="${event.title}"`), "og:title x" + count(/property="og:title"/g));
+    ok("event page injects og:title", page.status === 200 && count(/property="og:title"/g) === 1 && html.includes(`content="${String(event.title).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`), "og:title x" + count(/property="og:title"/g));
     ok("event page injects og:image (flyer, not favicon)", count(/property="og:image"/g) === 1 && /property="og:image" content="https?:/i.test(html), html.match(/property="og:image" content="[^"]{0,60}/)?.[0]);
     ok("event page title tag is the event name", /<title>[^<]+ · Black Heritage (Entertainment & Events|Events)<\/title>/.test(html) && !/<title>Error<\/title>/.test(html), html.match(/<title>[^<]{0,70}/)?.[0]);
     ok("event page carries Event JSON-LD", html.includes('"@type":"Event"') && html.includes('"@type":"Offer"') && html.includes('"priceCurrency":"NGN"'), "jsonld ok");
@@ -942,8 +970,14 @@ async function api(method, path, body, useCookie = true) {
     ok("banks list responds", bRes.status === 200 && Array.isArray(bRes.json) && bRes.json.length >= 10, "count=" + (bRes.json || []).length);
 
     // B. Account resolve
-    const resolveRes = await api("GET", "/api/account/bank/resolve?accountNumber=0123456789&bankCode=058", null);
-    ok("account resolve responds", resolveRes.status === 200 && resolveRes.json?.accountNumber === "0123456789", "name=" + resolveRes.json?.accountName);
+    // Paystack TEST keys resolve only its test bank (001); live keys use a real bank.
+    const resolveBank = process.env.E2E_SANDBOX === "1" ? "001" : "058";
+    const resolveRes = await api("GET", "/api/account/bank/resolve?accountNumber=0123456789&bankCode=" + resolveBank, null);
+    // In the sandbox Paystack's test mode may still refuse (daily test quota);
+  // a plain-language refusal is an acceptable answer there.
+  const resolvedLive = resolveRes.status === 200 && resolveRes.json?.accountNumber === "0123456789";
+  const refusedInSandbox = process.env.E2E_SANDBOX === "1" && resolveRes.status === 400 && /resolve|limit/i.test(resolveRes.json?.message || "");
+  ok("account resolve responds", resolvedLive || refusedInSandbox, "status=" + resolveRes.status + " name=" + resolveRes.json?.accountName);
 
     // C. Organizer links bank account
     cookie = "";

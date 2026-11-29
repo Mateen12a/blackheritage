@@ -55,6 +55,21 @@ same contract: change the docs deliberately, not by drift.
 - This shell's bash eats `$` inside double quotes; write PowerShell logic
   into `.freebuff/*.ps1` scripts instead of inline `-Command` one-liners.
 
+## Sandbox: test without touching the live system
+
+- `npm run sandbox:test` starts the backend on a throwaway in-memory MongoDB
+  (`*_verify`, seeded on start), runs `scripts/e2e.cjs` against it and wipes
+  it. `npm run sandbox` adds the web app on http://localhost:5101 (API 3101)
+  for clicking through by hand; `--keep` keeps the DB in `.sandbox/db`,
+  `--api-only` skips the web app.
+- Isolation works because real env vars beat `.env` (server/env.ts): the
+  launcher overrides MONGODB_URI, hands Paystack only the TEST keys (it
+  refuses a non `sk_test_` key), and blanks Resend, R2, Google and Monnify.
+  `.env` is never edited.
+- Paystack test mode allows 3 real bank resolves a day; beyond that only
+  test bank code `001` resolves. The suite uses `001` in the sandbox.
+- Run this before deploying any payment, fee, payout or email change.
+
 ## Mobile layout rules (regression-prone)
 
 - Radix `TabsList` is `inline-flex` and will NOT wrap or shrink: on mobile it

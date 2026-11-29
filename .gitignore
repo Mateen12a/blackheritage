@@ -104,3 +104,6 @@ verify-cleanup.ps1
 *.cert
 *.crt
 
+
+# sandbox database (npm run sandbox -- --keep)
+.sandbox/

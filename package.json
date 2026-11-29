@@ -5,6 +5,8 @@
   "license": "MIT",
   "scripts": {
     "dev": "node scripts/dev.cjs",
+    "sandbox": "node scripts/sandbox.cjs",
+    "sandbox:test": "node scripts/sandbox.cjs --test",
     "build": "vite build && npm run backend:build",
     "start": "NODE_ENV=production node dist/index.cjs",
     "backend:dev": "NODE_ENV=development tsx server/index.ts",
@@ -128,6 +130,7 @@
     "autoprefixer": "^10.4.20",
     "drizzle-kit": "^0.31.8",
     "esbuild": "^0.25.12",
+    "mongodb-memory-server": "^10.1.4",
     "playwright": "^1.63.0",
     "postcss": "^8.4.47",
     "tailwindcss": "^4.1.18",

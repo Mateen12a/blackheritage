@@ -272,6 +272,7 @@ EventSchema.index({ organizerId: 1, status: 1 });
 
 export interface IBooking extends Document {
   email: string;
+  userId?: string | null;
   name: string;
   eventId: mongoose.Types.ObjectId;
   ticketType: string; // Added ticketType
@@ -292,6 +293,10 @@ export interface IBooking extends Document {
 
 const BookingSchema: Schema = new Schema({
   email: { type: String, required: true },
+  // The signed-in buyer's account ("guest" for guest checkout). Without it the
+  // schema silently dropped the field, so a buyer who used a different email
+  // at checkout could not open their own tickets from their account.
+  userId: { type: String, default: null, index: true },
   name: { type: String, required: true },
   eventId: { type: Schema.Types.ObjectId, ref: 'Event', required: true },
   ticketType: { type: String, default: 'Regular' }, // Added ticketType
