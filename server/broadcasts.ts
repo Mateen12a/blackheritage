@@ -22,6 +22,8 @@ import { renderBroadcastEmail, broadcastFrom, sendBroadcastBatch, type Broadcast
  *
  * Who is reachable (computed here, never trusted from the client):
  *  - guest:    paid ticket holders of an event that hasn't happened yet
+ *  - past:     paid buyers of their earlier events (a purchase is the
+ *              relationship; every email carries a one-tap unsubscribe)
  *  - checkout: buyers who ticked "keep me posted" on one of their events
  *  - follower: people who follow the organizer on Black Heritage
  *  - import:   addresses the organizer uploaded and vouched for
@@ -133,7 +135,7 @@ interface AudienceRow {
   eventIds: string[];
 }
 
-const REASON_ORDER: BroadcastReason[] = ["guest", "checkout", "follower", "import"];
+const REASON_ORDER: BroadcastReason[] = ["guest", "past", "checkout", "follower", "import"];
 const primaryReason = (r: BroadcastReason[]): BroadcastReason => REASON_ORDER.find((x) => r.includes(x)) || "import";
 
 async function buildAudience(organizerId: string) {
@@ -178,13 +180,11 @@ async function buildAudience(organizerId: string) {
   for (const o of optins as any[]) optedIn.add(String(o.email).toLowerCase());
   for (const c of contacts as any[]) if (c.source === "checkout" && !c.unsubscribed) optedIn.add(c.email);
 
-  const pastOnly = new Set<string>();
   for (const b of bookings as any[]) {
     const id = String(b.eventId);
     const email = String(b.email || "").toLowerCase();
     if (upcoming.has(id)) add(email, b.name, "guest", id);
-    else if (optedIn.has(email)) add(email, b.name, "checkout", id);
-    else pastOnly.add(email);
+    else add(email, b.name, optedIn.has(email) ? "checkout" : "past", id);
   }
   for (const o of optins as any[]) add(o.email, o.name, "checkout", String(o.eventId || "") || undefined);
   for (const f of followers as any[]) add(f.email, null, "follower");
@@ -202,10 +202,8 @@ async function buildAudience(organizerId: string) {
   const suppressed = new Set(suppressedDocs.map((d) => d.email));
   for (const email of candidates) if (blocked.has(email) || suppressed.has(email)) rows.delete(email);
 
-  let hiddenPastGuests = 0;
-  pastOnly.forEach((email) => {
-    if (!rows.has(email) && !blocked.has(email)) hiddenPastGuests++;
-  });
+  // Past buyers are now listed (reason "past"), so none are hidden.
+  const hiddenPastGuests = 0;
 
   const list = Array.from(rows.values()).sort((a, b) => a.email.localeCompare(b.email));
   const guestCounts = new Map<string, number>();
@@ -224,6 +222,7 @@ async function buildAudience(organizerId: string) {
     stats: {
       total: list.length,
       guests: list.filter((r) => r.reasons.includes("guest")).length,
+      past: list.filter((r) => r.reasons.includes("past")).length,
       optedIn: list.filter((r) => r.reasons.includes("checkout")).length,
       followers: list.filter((r) => r.reasons.includes("follower")).length,
       imported: list.filter((r) => r.reasons.includes("import")).length,

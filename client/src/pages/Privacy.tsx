@@ -17,7 +17,7 @@ const SECTIONS: { title: string; body: string[] }[] = [
     body: [
       "Deliver the service: issue tickets, send confirmation emails, run gate verification, show your profile, and process refunds.",
       "Let organizers run their events: an organizer sees the attendee list for their own events (name, ticket type, ticket reference, check-in status). They do not see your other events or your card details.",
-      "Send email you asked for: ticket confirmations always. If you follow an organizer, they can email you when they publish a new event. Every one of those emails has a one-click unsubscribe.",
+      "Send email about events: ticket confirmations always. When you buy a ticket, or follow an organizer, that organizer can email you about their events. If you tick \"keep me posted\" at checkout, you also hear about other shows on Black Heritage. Every one of those emails has a one-click unsubscribe.",
       "Improve the platform: we look at totals and patterns (which pages get used, where people drop off). We do not sell your personal data, and we do not give it to advertisers.",
     ],
   },
@@ -67,7 +67,7 @@ export default function Privacy() {
           Privacy policy
         </h1>
         <p className="mt-3 text-sm text-muted-ink">
-          Last updated: 22 September 2026. We follow the Nigeria Data
+          Last updated: 29 November 2026. We follow the Nigeria Data
           Protection Act 2023. Write to hello@blackhevents.com with any
           question and a person will answer.
         </p>

@@ -999,7 +999,7 @@ export interface IBroadcastRecipient extends Document {
   organizerId: string;
   email: string;
   name?: string | null;
-  reason: 'guest' | 'follower' | 'checkout' | 'import' | 'test';
+  reason: 'guest' | 'past' | 'follower' | 'checkout' | 'import' | 'test';
   status: 'queued' | 'sent' | 'failed' | 'skipped';
   resendId?: string | null;
   error?: string | null;
@@ -1012,7 +1012,7 @@ const BroadcastRecipientSchema: Schema = new Schema({
   organizerId: { type: String, required: true },
   email: { type: String, required: true, lowercase: true, trim: true },
   name: { type: String, default: null },
-  reason: { type: String, enum: ['guest', 'follower', 'checkout', 'import', 'test'], default: 'import' },
+  reason: { type: String, enum: ['guest', 'past', 'follower', 'checkout', 'import', 'test'], default: 'import' },
   status: { type: String, enum: ['queued', 'sent', 'failed', 'skipped'], default: 'queued' },
   resendId: { type: String, default: null, index: { sparse: true } },
   error: { type: String, default: null },

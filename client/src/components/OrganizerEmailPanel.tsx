@@ -61,6 +61,7 @@ type Filter = "all" | EmailReason;
 
 const REASON_LABEL: Record<EmailReason, string> = {
   guest: "Has tickets",
+  past: "Bought before",
   checkout: "Opted in",
   follower: "Follows you",
   import: "Your list",
@@ -439,6 +440,7 @@ export function OrganizerEmailPanel({ initialEventId }: { initialEventId?: strin
                   [
                     ["all", "Everyone", audience?.stats.total],
                     ["guest", "Have tickets", audience?.stats.guests],
+                    ["past", "Bought before", audience?.stats.past],
                     ["checkout", "Opted in", audience?.stats.optedIn],
                     ["follower", "Follow you", audience?.stats.followers],
                     ["import", "Your list", audience?.stats.imported],

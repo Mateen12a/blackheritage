@@ -695,10 +695,11 @@ export async function sendBusinessApplicationEmail(
 // to the organizer. Sent from BROADCAST_FROM_EMAIL (a separate subdomain such
 // as news.blackhevents.com) so a bad list can't hurt ticket delivery.
 
-export type BroadcastReason = "guest" | "follower" | "checkout" | "import" | "test";
+export type BroadcastReason = "guest" | "past" | "follower" | "checkout" | "import" | "test";
 
 const BROADCAST_REASON_LINE: Record<BroadcastReason, string> = {
   guest: "you have tickets for one of their events",
+  past: "you bought a ticket to one of their events",
   follower: "you follow them on Black Heritage",
   checkout: "you asked for updates when you bought a ticket",
   import: "you're on their guest list",

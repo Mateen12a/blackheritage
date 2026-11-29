@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 const BASE_URL = import.meta.env.VITE_API_URL || "";
 
-export type EmailReason = "guest" | "checkout" | "follower" | "import";
+export type EmailReason = "guest" | "past" | "checkout" | "follower" | "import";
 
 export interface AudienceContact {
   email: string;
@@ -27,6 +27,7 @@ export interface Audience {
   stats: {
     total: number;
     guests: number;
+    past: number;
     optedIn: number;
     followers: number;
     imported: number;
