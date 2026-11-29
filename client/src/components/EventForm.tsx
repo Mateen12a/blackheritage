@@ -113,6 +113,7 @@ export function EventForm({ initialData, onSubmit, isLoading, allowDraft = true 
       waitlistEnabled: false,
       guestCheckout: true,
       buyerPaysFee: false,
+      buyerPaysProcessing: false,
       ageLimit: null,
       endsText: null,
       endsAt: null,
@@ -1336,9 +1337,27 @@ export function EventForm({ initialData, onSubmit, isLoading, allowDraft = true 
             render={({ field }) => (
               <ToggleRow
                 id="pref-fee"
-                label="Buyers pay all fees"
-                hint={"On: the platform fee and the card processing fee are added at checkout as one \"Service fee\" line, so you receive your full ticket price. Off: both come out of your sales (processing is 1.5% + ₦100, capped at ₦2,000)."}
+                label="Buyers pay the Black Heritage fee"
+                hint={"On: our platform fee is added at checkout. Off: it comes out of your sales."}
                 checked={field.value === true}
+                onChange={(v: boolean) => {
+                  field.onChange(v);
+                  // Events saved before the split followed this switch for
+                  // processing too; pin processing so it stays put.
+                  if (form.getValues("buyerPaysProcessing") == null) form.setValue("buyerPaysProcessing", field.value === true, { shouldDirty: true });
+                }}
+              />
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="buyerPaysProcessing"
+            render={({ field }) => (
+              <ToggleRow
+                id="pref-processing"
+                label="Buyers pay the Paystack processing fee"
+                hint={"On: the card fee (1.5% + ₦100, capped at ₦2,000) is added at checkout. Off: it comes out of your sales. With both on, you receive your full ticket price."}
+                checked={typeof field.value === "boolean" ? field.value : form.watch("buyerPaysFee") === true}
                 onChange={field.onChange}
               />
             )}

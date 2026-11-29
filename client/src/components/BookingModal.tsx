@@ -595,7 +595,7 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
               )}
               {pricing && (pricing.serviceFeeKobo ?? 0) > 0 && (
                 <div className="flex justify-between">
-                  <span className="text-muted-ink">Service &amp; processing fee</span>
+                  <span className="text-muted-ink">{pricing.feeLabel || "Service & processing fee"}</span>
                   <span className="text-ink tabular-nums">{naira(pricing.serviceFeeKobo!)}</span>
                 </div>
               )}
@@ -629,7 +629,7 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
                 {pricing && pricing.totalKobo === 0
                   ? "No payment needed. Your QR ticket is issued instantly."
                   : pricing && (pricing.serviceFeeKobo ?? 0) > 0
-                    ? `${totalLabel} = ${naira(pricing.subtotalKobo - pricing.discountKobo)} ticket + ${naira(pricing.serviceFeeKobo!)} service & processing fee. Card, bank transfer or USSD.`
+                    ? `${totalLabel} = ${naira(pricing.subtotalKobo - pricing.discountKobo)} ticket + ${naira(pricing.serviceFeeKobo!)} ${(pricing.feeLabel || "Service & processing fee").toLowerCase()}. Card, bank transfer or USSD.`
                     : "Card, bank transfer or USSD. Your QR ticket and PDF arrive by email."}
               </p>
             </div>

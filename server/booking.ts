@@ -4,7 +4,7 @@ import { TicketModel, BookingModel, PromoCodeModel, PayoutModel, PlatformSetting
 import { generateTicketCode, buildTicketPdf } from "./tickets";
 import { activeGateway } from "./payments";
 import { buildEventIcs } from "./calendar";
-import { salesCloseAt } from "@shared/schema";
+import { feePolicy, buyerFeeLabel, salesCloseAt } from "@shared/schema";
 
 
 
@@ -127,8 +127,14 @@ export async function fulfillBooking(bookingId: string): Promise<FulfillmentResu
   // the ledger records that figure rather than recomputing it.
   // A buyer-paid service fee also covers Paystack's processing; only the
   // platform part (stored at initiate) is the platform's fee.
+  // Bookings made before the fees were split carry no buyerPaidProcessing:
+  // there, any service fee meant the buyer covered both.
   const buyerPlatformFee = (booking as any).buyerPlatformFeeKobo;
-  let platformFeeKobo = serviceFee > 0
+  const splitFlag = (booking as any).buyerPaidProcessing;
+  const legacyFee = typeof splitFlag !== "boolean";
+  const buyerPaidPlatform = legacyFee ? serviceFee > 0 : typeof buyerPlatformFee === "number";
+  const buyerPaidProcessing = legacyFee ? serviceFee > 0 : splitFlag;
+  let platformFeeKobo = buyerPaidPlatform
     ? (typeof buyerPlatformFee === "number" ? buyerPlatformFee : serviceFee)
     : platformFeeFor(total, qty, waivedForThisBooking, feeBps);
   if ((booking as any).subaccountSplit && typeof (booking as any).splitChargeKobo === "number") {
@@ -180,8 +186,10 @@ export async function fulfillBooking(bookingId: string): Promise<FulfillmentResu
     // fee (Founder tickets), so the organizer's real payout is the price less
     // that fee; record what actually lands in their bank.
     const splitBoreFee = Boolean((booking as any).subaccountSplit) && Number((booking as any).splitChargeKobo || 0) === 0;
-    const processingKobo = (collectedOnline || splitBoreFee) && serviceFee === 0 && total > 0 ? paystackFeeKobo(total) : 0;
-    const orgNetKobo = Math.max(0, total - (serviceFee > 0 ? 0 : platformFeeKobo) - promoterCommissionKobo - processingKobo);
+    // Paystack charges on everything the buyer paid, fee line included.
+    const chargedKobo = Number((booking as any).totalAmount || 0);
+    const processingKobo = (collectedOnline || splitBoreFee) && !buyerPaidProcessing && total > 0 ? paystackFeeKobo(chargedKobo) : 0;
+    const orgNetKobo = Math.max(0, total - (buyerPaidPlatform ? 0 : platformFeeKobo) - promoterCommissionKobo - processingKobo);
     if (orgNetKobo > 0 && organizerId) {
       try {
         const { User } = await import("./models");
@@ -367,6 +375,10 @@ export interface BookingQuote {
   serviceFeeKobo: number;
   /** The platform's part of serviceFeeKobo (0 under the Founder perk). */
   platformFeeKobo: number;
+  buyerPaysPlatform: boolean;
+  buyerPaysProcessing: boolean;
+  /** "Service fee", "Processing fee" or "Service & processing fee". */
+  feeLabel: string;
   available: number;
   promoApplied: boolean;
   promoMessage: string;
@@ -422,15 +434,18 @@ export async function quoteBooking(input: {
     promoId = promo.promoId;
   }
 
-  // Organizer passes fees to the buyer: the platform fee they would have
-  // absorbed (Founder waiver included) plus Paystack's processing fee, grossed
-  // up so the organizer nets exactly the ticket price. One "Service fee" line.
+  // The organizer chooses, separately, whether the buyer covers the platform
+  // fee (Founder waiver included) and whether the buyer covers Paystack's
+  // processing fee. Processing is grossed up on whatever is charged, so the
+  // organizer's side is exact. Both land on one fee line at checkout.
   const ticketsKobo = subtotal - discount;
-  const buyerPays = Boolean((event as any).buyerPaysFee) && ticketsKobo > 0;
-  const platformFeeKobo = buyerPays
+  const policy = feePolicy(event as any);
+  const platformFeeKobo = policy.platform && ticketsKobo > 0
     ? await previewPlatformFee((event as any).organizerId, input.quantity, ticketsKobo)
     : 0;
-  const serviceFeeKobo = buyerPays ? grossUpForPaystack(ticketsKobo + platformFeeKobo) - ticketsKobo : 0;
+  const beforeProcessing = ticketsKobo + platformFeeKobo;
+  const charged = policy.processing && ticketsKobo > 0 ? grossUpForPaystack(beforeProcessing) : beforeProcessing;
+  const serviceFeeKobo = ticketsKobo > 0 ? charged - ticketsKobo : 0;
 
   return {
     ok: true,
@@ -442,6 +457,9 @@ export async function quoteBooking(input: {
       totalKobo: ticketsKobo + serviceFeeKobo,
       serviceFeeKobo,
       platformFeeKobo,
+      buyerPaysPlatform: policy.platform,
+      buyerPaysProcessing: policy.processing,
+      feeLabel: buyerFeeLabel(policy),
       available,
       promoApplied,
       promoMessage,

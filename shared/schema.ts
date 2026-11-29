@@ -36,6 +36,9 @@ export const events = pgTable("events", {
   waitlistEnabled: boolean("waitlist_enabled").default(false), // sold-out tiers collect emails instead of a dead end
   guestCheckout: boolean("guest_checkout").default(true), // allow buying without an account
   buyerPaysFee: boolean("buyer_pays_fee").default(false), // add the platform fee to the buyer's total instead of the organizer's share
+  // Who covers Paystack's processing fee. null = follow buyerPaysFee (events
+  // saved before the two were split had one switch for both).
+  buyerPaysProcessing: boolean("buyer_pays_processing"),
   promoCodesPublic: boolean("promo_codes_public").default(false), // list public codes on the event page
   checkoutFields: jsonb("checkout_fields"), // which extra fields checkout collects: phone, tableNote, dietaryNote
   businessApplicationsEnabled: boolean("business_applications_enabled").default(false), // show the partner card
@@ -463,12 +466,31 @@ export const partnerSettingsSchema = z.object({
 });
 export type PartnerSettings = z.infer<typeof partnerSettingsSchema>;
 
+/**
+ * Who pays which fee on an event. The platform fee and Paystack's processing
+ * fee are set separately; an event saved before the split (processing unset)
+ * keeps its old single switch for both.
+ */
+export function feePolicy(event: { buyerPaysFee?: boolean | null; buyerPaysProcessing?: boolean | null } | null | undefined) {
+  const platform = Boolean(event?.buyerPaysFee);
+  const processing = typeof event?.buyerPaysProcessing === "boolean" ? event.buyerPaysProcessing : platform;
+  return { platform, processing };
+}
+
+/** The checkout line for whatever the buyer covers on top of the ticket. */
+export function buyerFeeLabel(policy: { platform: boolean; processing: boolean }): string {
+  if (policy.platform && policy.processing) return "Service & processing fee";
+  if (policy.platform) return "Service fee";
+  return "Processing fee";
+}
+
 export const eventSettingsSchema = z.object({
   showRemainingCounts: z.boolean().default(true),
   showAttendeeCount: z.boolean().default(false),
   waitlistEnabled: z.boolean().default(false),
   guestCheckout: z.boolean().default(true),
   buyerPaysFee: z.boolean().default(false),
+  buyerPaysProcessing: z.boolean().nullable().optional(),
   promoCodesPublic: z.boolean().default(false),
   // Sponsor/vendor applications through the public "Partner With Us" modal.
   businessApplicationsEnabled: z.boolean().default(false),

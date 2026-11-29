@@ -179,7 +179,7 @@ export async function sendTicketEmail(to: EmailAddress, data: TicketEmailData): 
         <div style="font-size:13px;color:#666;">${esc(data.eventLocation)}</div>
         <div style="margin-top:10px;font-size:13px;">${
           data.serviceFeeKobo
-            ? `Ticket ${formatNaira(data.totalPaidKobo)} + service &amp; processing fee ${formatNaira(data.serviceFeeKobo)} · Paid: <strong>${formatNaira(data.totalPaidKobo + data.serviceFeeKobo)}</strong>`
+            ? `Ticket ${formatNaira(data.totalPaidKobo)} + fees ${formatNaira(data.serviceFeeKobo)} · Paid: <strong>${formatNaira(data.totalPaidKobo + data.serviceFeeKobo)}</strong>`
             : `Paid: <strong>${formatNaira(data.totalPaidKobo)}</strong>`
         } · Ref ${esc(data.bookingRef)}</div>
       </div>

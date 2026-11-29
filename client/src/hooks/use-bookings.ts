@@ -60,6 +60,7 @@ export interface BookingQuoteResult {
   totalKobo: number;
   /** Platform fee added on top when the organizer passes it to the buyer. */
   serviceFeeKobo?: number;
+  feeLabel?: string;
   available: number;
   promoApplied: boolean;
   promoMessage: string;

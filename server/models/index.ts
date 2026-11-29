@@ -182,6 +182,7 @@ export interface IEvent extends Document {
   waitlistEnabled?: boolean;
   guestCheckout?: boolean;
   buyerPaysFee?: boolean;
+  buyerPaysProcessing?: boolean | null;
   businessApplicationsEnabled?: boolean;
   partnerSettings?: any;
   promoCodesPublic?: boolean;
@@ -228,6 +229,8 @@ const EventSchema: Schema = new Schema({
   waitlistEnabled: { type: Boolean, default: false },
   guestCheckout: { type: Boolean, default: true },
   buyerPaysFee: { type: Boolean, default: false },
+  // Paystack's processing fee on top for the buyer. null = same as buyerPaysFee.
+  buyerPaysProcessing: { type: Boolean, default: null },
   // Partner card (sponsors, vendors, talent). Off unless the organizer turns it on.
   businessApplicationsEnabled: { type: Boolean, default: false },
   partnerSettings: { type: Schema.Types.Mixed, default: null },
@@ -314,6 +317,9 @@ const BookingSchema: Schema = new Schema({
   // Platform fee the buyer paid on top of the tickets (buyerPaysFee events).
   serviceFeeKobo: { type: Number, default: 0 },
   buyerPlatformFeeKobo: { type: Number, default: null }, // platform part of a buyer-paid service fee
+  // Whether the buyer covered Paystack's processing fee. null on bookings made
+  // before the fees were split, where a service fee always meant both.
+  buyerPaidProcessing: { type: Boolean, default: null },
   isVerified: { type: Boolean, default: false }, // Added isVerified
   verifiedAt: { type: Date }, // Added verifiedAt
   remindersDisabled: { type: Boolean, default: false }, // guest opt-out for event reminder emails

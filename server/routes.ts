@@ -2122,7 +2122,8 @@ export async function registerRoutes(
         quantity: input.quantity,
         totalAmount: quote.totalKobo,
         serviceFeeKobo: quote.serviceFeeKobo,
-        buyerPlatformFeeKobo: event.buyerPaysFee ? quote.platformFeeKobo : null,
+        buyerPlatformFeeKobo: quote.buyerPaysPlatform ? quote.platformFeeKobo : null,
+        buyerPaidProcessing: quote.buyerPaysProcessing && quote.serviceFeeKobo > 0,
         userId: user?._id?.toString() || "guest",
         name: input.name,
         email: input.email,
@@ -2204,7 +2205,7 @@ export async function registerRoutes(
           const priceBreakdown = [
             { display_name: "Ticket price", variable_name: "ticket_price", value: nairaStr(quote.totalKobo - quote.serviceFeeKobo) },
             ...(quote.serviceFeeKobo > 0
-              ? [{ display_name: "Service & processing fee", variable_name: "service_fee", value: nairaStr(quote.serviceFeeKobo) }]
+              ? [{ display_name: quote.feeLabel, variable_name: "service_fee", value: nairaStr(quote.serviceFeeKobo) }]
               : []),
             { display_name: "Event", variable_name: "event", value: String(event.title || "") },
           ];
@@ -2215,9 +2216,9 @@ export async function registerRoutes(
           // gateway fee and the platform keeps nothing.
           const splitChargeKobo = !subaccountCode
             ? null
-            : event.buyerPaysFee
+            : quote.buyerPaysPlatform
               ? quote.platformFeeKobo
-              : await previewPlatformFee(event.organizerId, input.quantity, quote.totalKobo);
+              : await previewPlatformFee(event.organizerId, input.quantity, quote.totalKobo - quote.serviceFeeKobo);
 
           if (subaccountCode) {
             try {
@@ -2225,7 +2226,7 @@ export async function registerRoutes(
                 transactionChargeKobo: splitChargeKobo ?? undefined,
                 // Buyer covered processing: the subaccount bears Paystack's fee
                 // out of that extra and lands on exactly the ticket price.
-                bearer: event.buyerPaysFee ? "subaccount" : undefined,
+                bearer: quote.buyerPaysProcessing ? "subaccount" : undefined,
                 email: input.email,
                 amountKobo: quote.totalKobo,
                 reference,
