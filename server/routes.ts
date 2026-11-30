@@ -3324,6 +3324,7 @@ export async function registerRoutes(
       manualPayouts: Boolean((organizer as any)?.manualPayouts),
       lastRequestedAt: (organizer as any)?.payoutRequestedAt || null,
       instant,
+      autoPayouts: instant ? await (await import("./wallet")).autoPayoutsOn() : false,
       processingKobo: wallet?.processingKobo ?? 0,
       settlingKobo: wallet?.settlingKobo ?? 0,
       settlesAt: wallet?.settlesAt ?? null,
@@ -3334,6 +3335,16 @@ export async function registerRoutes(
   });
 
   // ── Instant withdrawal: the whole available balance to the linked bank ──
+  // Admin: run one automatic-payout pass now instead of waiting for the timer.
+  app.post("/api/admin/payouts/run-auto", async (req, res) => {
+    if (!req.isAuthenticated() || (req.user as any).role !== "admin") {
+      return res.status(403).json({ message: "This area is for platform admins." });
+    }
+    const { runAutoPayouts, autoPayoutsOn } = await import("./wallet");
+    if (!(await autoPayoutsOn())) return res.status(400).json({ message: "Turn on instant payouts and automatic payouts first." });
+    res.json(await runAutoPayouts());
+  });
+
   app.post("/api/wallet/withdraw", async (req, res) => {
     const ctx = await requireStaffAccess(req, res);
     if (!ctx) return;
@@ -5030,6 +5041,7 @@ export async function registerRoutes(
           vendorCommissionBps: settings.vendorCommissionBps ?? 1250,
           instantPayouts: Boolean((settings as any).instantPayouts),
           sameDayWithdrawals: Boolean((settings as any).sameDayWithdrawals),
+          autoPayouts: Boolean((settings as any).autoPayouts),
           payoutProvider: (settings as any).payoutProvider === "monnify" ? "monnify" : "paystack",
           updatedAt: (settings as any).updatedAt || new Date(),
         },

@@ -62,8 +62,25 @@ export function AdminFinancialOverview({ onNavigateToLedger }: { onNavigateToLed
 
   const money = (kobo: number) => `₦${(Number(kobo || 0) / 100).toLocaleString("en-NG")}`;
 
+  const runAuto = useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/api/admin/payouts/run-auto", { method: "POST", credentials: "include" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.message || "Could not send payouts");
+      return body as { paid: number; skipped: number };
+    },
+    onSuccess: (r) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/financial-overview"] });
+      toast({
+        title: r.paid ? `Sent ${r.paid} payout${r.paid === 1 ? "" : "s"}` : "Nothing to send right now",
+        description: r.skipped ? `${r.skipped} organizer${r.skipped === 1 ? "" : "s"} still waiting (not verified, no bank, below ₦100, settling, or balance short).` : undefined,
+      });
+    },
+    onError: (err: any) => toast({ variant: "destructive", title: "Payouts not sent", description: err.message }),
+  });
+
   const instantMutation = useMutation({
-    mutationFn: async (on: boolean | { sameDayWithdrawals: boolean } | { payoutProvider: "paystack" | "monnify" }) => {
+    mutationFn: async (on: boolean | { sameDayWithdrawals: boolean } | { autoPayouts: boolean } | { payoutProvider: "paystack" | "monnify" }) => {
       const res = await fetch("/api/platform/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -79,7 +96,16 @@ export function AdminFinancialOverview({ onNavigateToLedger }: { onNavigateToLed
         toast({ title: `Withdrawals now sent by ${on.payoutProvider === "monnify" ? "Monnify" : "Paystack"}` });
         return;
       }
-      if (typeof on !== "boolean") {
+      if (typeof on !== "boolean" && "autoPayouts" in on) {
+        toast({
+          title: on.autoPayouts ? "Automatic payouts on" : "Automatic payouts off",
+          description: on.autoPayouts
+            ? "Available money is sent to each verified organizer's bank every 10 minutes, no tap needed."
+            : "Organizers withdraw from their wallet themselves.",
+        });
+        return;
+      }
+      if (typeof on !== "boolean" && "sameDayWithdrawals" in on) {
         toast({
           title: on.sameDayWithdrawals ? "Same-day withdrawals on" : "Same-day withdrawals off",
           description: on.sameDayWithdrawals
@@ -397,6 +423,42 @@ export function AdminFinancialOverview({ onNavigateToLedger }: { onNavigateToLed
                   className="h-8 text-xs shrink-0"
                 >
                   {data.settings?.sameDayWithdrawals ? "Turn off" : "Turn on"}
+                </Button>
+              </div>
+            )}
+            {data.settings?.instantPayouts && (
+              <div className="flex items-center justify-between gap-3 border-t border-hairline pt-3">
+                <div>
+                  <span className="text-ink font-medium">Automatic payouts: {data.settings?.autoPayouts ? "On" : "Off"}</span>
+                  <p className="text-muted-ink mt-0.5">
+                    On: every 10 minutes, each verified organizer's available money goes to their bank on its own. Off: they tap Withdraw.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={instantMutation.isPending}
+                  onClick={() => instantMutation.mutate({ autoPayouts: !data.settings?.autoPayouts })}
+                  className="h-8 text-xs shrink-0"
+                >
+                  {data.settings?.autoPayouts ? "Turn off" : "Turn on"}
+                </Button>
+              </div>
+            )}
+            {data.settings?.instantPayouts && data.settings?.autoPayouts && (
+              <div className="flex items-center justify-between gap-3 border-t border-hairline pt-3">
+                <p className="text-muted-ink">Don't want to wait for the next pass?</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={runAuto.isPending}
+                  onClick={() => runAuto.mutate()}
+                  className="h-8 text-xs shrink-0"
+                >
+                  {runAuto.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />}
+                  Send payouts now
                 </Button>
               </div>
             )}

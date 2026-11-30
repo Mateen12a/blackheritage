@@ -362,3 +362,86 @@ function notifyTeam(message: string) {
     }
   })();
 }
+
+// ── Automatic payouts ────────────────────────────────────────────────────────
+
+export async function autoPayoutsOn(): Promise<boolean> {
+  const s: any = await PlatformSettingModel.findOne({ key: "platform" }).lean();
+  return Boolean(s?.instantPayouts && s?.autoPayouts);
+}
+
+const AUTO_EVERY_MS = 10 * 60 * 1000;
+const SHORT_NOTICE_EVERY_MS = 6 * 60 * 60 * 1000;
+const AUTO_RETRY_AFTER_MS = 6 * 60 * 60 * 1000;
+let autoRunning = false;
+let lastShortNotice = 0;
+
+/**
+ * One pass: every verified organizer with a linked bank and money available
+ * gets it sent to their bank through withdraw(), so the same claim, balance
+ * check, transfer and hand-back-on-failure rules apply as a manual tap.
+ * Organizers are paid oldest money first, only while the provider balance
+ * covers them; the rest wait for the next pass (one notice to the team, not
+ * one per organizer). Safe to run on several servers at once: withdraw()
+ * claims each sale's row atomically, so no naira can leave twice.
+ */
+export async function runAutoPayouts(): Promise<{ paid: number; skipped: number }> {
+  if (autoRunning) return { paid: 0, skipped: 0 };
+  autoRunning = true;
+  let paid = 0;
+  let skipped = 0;
+  try {
+    if (!(await autoPayoutsOn())) return { paid, skipped };
+    const groups = await PayoutModel.aggregate([
+      { $match: { kind: "organizer_payout", status: "due", organizerId: { $ne: null } } },
+      { $group: { _id: "$organizerId", oldest: { $min: "$createdAt" } } },
+      { $sort: { oldest: 1 } },
+    ]);
+    if (!groups.length) return { paid, skipped };
+    const provider = await payoutProvider();
+    let balance = await provider.balance();
+    for (const g of groups as any[]) {
+      const organizerId = String(g._id);
+      try {
+        if (!mongoose.Types.ObjectId.isValid(organizerId)) { skipped++; continue; }
+        const organizer: any = await User.findById(organizerId).select("isVerified bankDetails deletedAt").lean();
+        if (!organizer || organizer.deletedAt || !organizer.isVerified || !organizer.bankDetails?.accountNumber || !organizer.bankDetails?.bankCode) { skipped++; continue; }
+        if (await WithdrawalModel.exists({ organizerId, status: "processing" })) { skipped++; continue; }
+        // A transfer that just failed (wrong account, bank down) is not retried
+        // every pass: that would hammer the provider and the team's inbox.
+        // The organizer can still tap Withdraw, or fix their bank details.
+        const last: any = await WithdrawalModel.findOne({ organizerId }).sort({ createdAt: -1 }).select("status createdAt").lean();
+        if (last && ["failed", "reversed"].includes(last.status) && Date.now() - new Date(last.createdAt).getTime() < AUTO_RETRY_AFTER_MS) { skipped++; continue; }
+        const { readyKobo } = await dueRows(organizerId);
+        const netKobo = readyKobo - transferFeeKobo(readyKobo);
+        if (readyKobo <= 0 || netKobo < MIN_NET_KOBO) { skipped++; continue; }
+        if (balance < netKobo) {
+          skipped++;
+          if (Date.now() - lastShortNotice > SHORT_NOTICE_EVERY_MS) {
+            lastShortNotice = Date.now();
+            notifyTeam(`Automatic payouts are waiting: the ${provider.label} balance (₦${(balance / 100).toLocaleString("en-NG")}) is below what organizers are owed. They go out on their own once the balance covers them.`);
+          }
+          continue;
+        }
+        await withdraw(organizerId, "auto");
+        balance -= netKobo;
+        paid++;
+      } catch (err: any) {
+        skipped++;
+        if (!(err instanceof WalletError)) console.warn("[auto-payout]", organizerId, err?.message);
+      }
+    }
+  } catch (err: any) {
+    console.warn("[auto-payout] pass failed:", err?.message);
+  } finally {
+    autoRunning = false;
+  }
+  if (paid) console.log(`[auto-payout] sent ${paid} payout(s), ${skipped} waiting`);
+  return { paid, skipped };
+}
+
+export function startAutoPayoutWorker(): void {
+  const tick = () => { void runAutoPayouts(); };
+  setTimeout(tick, 60 * 1000);
+  setInterval(tick, AUTO_EVERY_MS).unref?.();
+}

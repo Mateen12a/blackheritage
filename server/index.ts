@@ -8,6 +8,7 @@ import { setupAuth } from "./auth";
 import { setupGoogleAuth } from "./google-auth";
 import { startReminderScheduler } from "./reminders";
 import { startBroadcastWorker } from "./broadcasts";
+import { startAutoPayoutWorker } from "./wallet";
 import https from "https";
 import cors from "cors";
 import { serveFrontend } from "./static";
@@ -233,6 +234,7 @@ app.use((req, res, next) => {
       // ledger in Mongo makes restarts safe.
       startReminderScheduler();
       startBroadcastWorker();
+      startAutoPayoutWorker();
     },
   );
 })();

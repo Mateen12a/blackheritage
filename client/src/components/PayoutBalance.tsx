@@ -40,6 +40,7 @@ interface PayoutSummary {
   withdrawFeeKobo?: number;
   withdrawals?: Withdrawal[];
   canWithdraw?: boolean;
+  autoPayouts?: boolean;
 }
 
 const naira = (kobo: number) => `₦${(kobo / 100).toLocaleString("en-NG")}`;
@@ -116,7 +117,9 @@ export function PayoutBalance() {
         : available <= 0
           ? (data.settlingKobo || 0) > 0
             ? "Today's sales are settling. You can withdraw them from the next working day."
-            : "Sales land here as they happen. Withdraw any time."
+            : data.autoPayouts
+              ? "Sales land here as they happen and go to your bank automatically."
+              : "Sales land here as they happen. Withdraw any time."
           : available - fee < 10000
             ? "The minimum withdrawal is ₦100 after the transfer fee."
             : null;
@@ -152,7 +155,10 @@ export function PayoutBalance() {
         )}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-hairline pt-4">
           <p className="text-xs text-muted-ink">
-            {blocker || `Transfer fee ${naira(fee)}. You receive ${naira(available - fee)}, usually within a minute.`}
+            {blocker ||
+              (data.autoPayouts
+                ? `Sent to your bank automatically within a few minutes (transfer fee ${naira(fee)}). You can also withdraw now.`
+                : `Transfer fee ${naira(fee)}. You receive ${naira(available - fee)}, usually within a minute.`)}
           </p>
           {data.canWithdraw !== false && (
             <Button

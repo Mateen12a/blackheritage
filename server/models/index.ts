@@ -567,6 +567,9 @@ export interface IPlatformSetting extends Document {
   // (Payout on Demand, settle-to-balance, or a top-up). Every withdrawal is
   // still checked against the live Paystack balance.
   sameDayWithdrawals: boolean;
+  // Automatic payouts: a background job sends each verified organizer's
+  // available balance to their bank, no Withdraw tap needed.
+  autoPayouts: boolean;
   payoutProvider: 'paystack' | 'monnify'; // who sends withdrawals
   updatedAt: Date;
 }
@@ -577,6 +580,7 @@ const PlatformSettingSchema: Schema = new Schema({
   vendorCommissionBps: { type: Number, required: true, default: 1250 },
   instantPayouts: { type: Boolean, default: false },
   sameDayWithdrawals: { type: Boolean, default: false },
+  autoPayouts: { type: Boolean, default: false },
   payoutProvider: { type: String, enum: ['paystack', 'monnify'], default: 'paystack' },
   updatedAt: { type: Date, default: Date.now },
 });
