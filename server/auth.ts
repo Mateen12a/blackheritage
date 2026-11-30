@@ -83,6 +83,28 @@ export function rateLimit(max: number, windowMs: number) {
   };
 }
 
+/**
+ * Sign-in accepts the username in any letter case, or the account email.
+ * People type "djtopper" for "DJTopper", or their email, and a strict match
+ * told them "wrong username or password" while the password was right.
+ * An exact username match always wins; a case-insensitive match is used only
+ * when it is unambiguous, so two look-alike usernames never collide.
+ */
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export async function findLoginUser(identifier: string): Promise<any | null> {
+  const raw = String(identifier || "").trim();
+  if (!raw) return null;
+  const exact = await User.findOne({ username: raw });
+  if (exact) return exact;
+  const email = normalizeEmail(raw);
+  if (isValidEmail(email)) {
+    const byEmail = await User.find({ email: new RegExp(`^${escapeRe(email)}$`, "i"), deletedAt: { $in: [null, undefined] } }).limit(2);
+    return byEmail.length === 1 ? byEmail[0] : null;
+  }
+  const loose = await User.find({ username: new RegExp(`^${escapeRe(raw)}$`, "i") }).limit(2);
+  return loose.length === 1 ? loose[0] : null;
+}
+
 export function setupAuth(app: Express) {
   // Session cookies are signed with this secret. Production must set
   // SESSION_SECRET, otherwise cookies can be forged by anyone who guesses
@@ -115,7 +137,7 @@ export function setupAuth(app: Express) {
       try {
         const user = usingDevStore()
           ? devUsersByUsername.get(username.toLowerCase())
-          : await User.findOne({ username });
+          : await findLoginUser(username);
         if (!user || !user.password) {
           return done(null, false, { message: "Wrong username or password. Check both, then try again." });
         }
@@ -316,7 +338,7 @@ export function setupAuth(app: Express) {
     try {
       const email = normalizeEmail(raw);
       const user: any = await User.findOne(
-        isValidEmail(email) ? { email: new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") } : { username: raw },
+        isValidEmail(email) ? { email: new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") } : { username: new RegExp(`^${escapeRe(raw)}$`, "i") },
       );
       if (!user || user.deletedAt || !user.email) return res.json(generic);
       const token = crypto.randomBytes(32).toString("base64url");

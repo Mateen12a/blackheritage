@@ -256,7 +256,7 @@ export default function AuthPage() {
         problems.terms = "Tick the box to agree to the terms and privacy policy.";
       }
     } else {
-      if (!cleanUsername) problems.username = "Enter the username you signed up with.";
+      if (!cleanUsername) problems.username = "Enter your username or the email you signed up with.";
       if (!password) problems.password = "Enter your password.";
     }
 
@@ -545,7 +545,7 @@ export default function AuthPage() {
                     : audience === "vendor"
                       ? "Username (your handle)"
                       : "Username"
-                  : "Username"}
+                  : "Username or email"}
               </Label>
               <Input
                 id="username"

@@ -163,6 +163,20 @@ async function api(method, path, body, useCookie = true) {
   require("tsx/cjs");
   try { require("../server/env").loadEnvFiles(); } catch {}
   // ── 1. Login as attendee ──
+  // Sign-in forgives letter case and accepts the account email.
+  {
+    let t = await api("POST", "/api/auth/login", { username: "AYO_Attendee", password: "demo1234" });
+    ok("login ignores username letter case", t.status === 200, "status=" + t.status);
+    await api("POST", "/api/auth/logout");
+    cookie = "";
+    t = await api("POST", "/api/auth/login", { username: "ayo@example.com", password: "demo1234" });
+    ok("login accepts the account email", t.status === 200, "status=" + t.status);
+    await api("POST", "/api/auth/logout");
+    cookie = "";
+    t = await api("POST", "/api/auth/login", { username: "ayo_attendee", password: "wrong-password" });
+    ok("login still refuses a wrong password", t.status === 401 || t.status === 400, "status=" + t.status);
+    cookie = "";
+  }
   let r = await api("POST", "/api/auth/login", { username: "ayo_attendee", password: "demo1234" });
   ok("attendee login", r.status === 200 && r.json?._id, "status=" + r.status);
 
