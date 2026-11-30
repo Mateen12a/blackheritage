@@ -119,7 +119,26 @@ export function NightCountdown({
   const hours = Math.floor((ms % 86400_000) / 3600_000);
   const mins = Math.floor((ms % 3600_000) / 60_000);
   const secs = Math.floor((ms % 60_000) / 1000);
-  const today = !live && new Date(startsAt).toDateString() === new Date(now).toDateString();
+  // Lagos wall clock: a 3PM talent show or a noon beach day is not "the night".
+  const lagos = (t: number, o: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-NG", { timeZone: "Africa/Lagos", ...o }).format(t);
+  const startHour = Number(lagos(startsAt, { hour: "numeric", hourCycle: "h23" }));
+  const evening = startHour >= 17 || startHour < 5;
+  const today = !live && lagos(startsAt, { dateStyle: "short" }) === lagos(now, { dateStyle: "short" });
+  const label = today
+    ? (evening ? "Tonight. Doors in" : "Today. Doors in")
+    : (evening ? "The night starts in" : "Doors open in");
+  const when = `${lagos(startsAt, { weekday: "short", day: "numeric", month: "short" }).replace(",", "")} · ${lagos(startsAt, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).replace(":00", "").replace(/\s/g, "").toUpperCase()}`;
+  const units: [number, string][] = [
+    ...(days > 0 ? [[days, days === 1 ? "day" : "days"] as [number, string]] : []),
+    [hours, "hrs"],
+    [mins, "min"],
+    [secs, "sec"],
+  ];
 
   const ebLeft = earlyBird ? earlyBird.closesAt - now : 0;
   const ebText = earlyBird && ebLeft > 0
@@ -152,21 +171,26 @@ export function NightCountdown({
           </p>
         ) : (
           <>
-            <p className="eyebrow" style={{ color: accent }}>
-              {today ? "Tonight. Doors in" : "The night starts in"}
-            </p>
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="eyebrow" style={{ color: accent }}>{label}</p>
+              <p className="text-xs sm:text-sm text-muted-ink tabular-nums whitespace-nowrap">{when}</p>
+            </div>
             <div
-              className="mt-3 grid grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr] items-start gap-x-1.5"
+              className={cn(
+                "mt-3 grid items-start gap-x-1.5",
+                units.length === 4 ? "grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr]" : "grid-cols-[1fr_auto_1fr_auto_1fr]",
+              )}
               role="timer"
               aria-label={`${days} days ${hours} hours ${mins} minutes until the event starts`}
             >
-              <Unit value={days} label={days === 1 ? "day" : "days"} />
-              <span className="font-display text-2xl text-muted-ink/60 leading-none pt-1" aria-hidden="true">:</span>
-              <Unit value={hours} label="hrs" />
-              <span className="font-display text-2xl text-muted-ink/60 leading-none pt-1" aria-hidden="true">:</span>
-              <Unit value={mins} label="min" />
-              <span className="font-display text-2xl text-muted-ink/60 leading-none pt-1" aria-hidden="true">:</span>
-              <Unit value={secs} label="sec" />
+              {units.map(([v, l], i) => (
+                <div key={l} className="contents">
+                  {i > 0 && (
+                    <span className="font-display text-2xl text-muted-ink/60 leading-none pt-1" aria-hidden="true">:</span>
+                  )}
+                  <Unit value={v} label={l} />
+                </div>
+              ))}
             </div>
           </>
         )}
