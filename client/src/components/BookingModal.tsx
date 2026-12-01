@@ -628,9 +628,7 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
               <p className="text-xs text-center text-muted-ink">
                 {pricing && pricing.totalKobo === 0
                   ? "No payment needed. Your QR ticket is issued instantly."
-                  : pricing && (pricing.serviceFeeKobo ?? 0) > 0
-                    ? `${totalLabel} = ${naira(pricing.subtotalKobo - pricing.discountKobo)} ticket + ${naira(pricing.serviceFeeKobo!)} ${(pricing.feeLabel || "Service & processing fee").toLowerCase()}. Card, bank transfer or USSD.`
-                    : "Card, bank transfer or USSD. Your QR ticket and PDF arrive by email."}
+                  : "Card, bank transfer or USSD. Your QR ticket and PDF arrive by email."}
               </p>
             </div>
           </div>
