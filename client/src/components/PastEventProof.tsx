@@ -97,7 +97,7 @@ export function PastEventProof({ event }: PastEventProofProps) {
         {videos.length > 0 && (
           <div className="mt-6 space-y-3">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-ink">
-              Recap Videos
+              {isVenue ? "Video" : "Recap Videos"}
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {videos.map((url, i) => {
@@ -134,7 +134,7 @@ export function PastEventProof({ event }: PastEventProofProps) {
         {photos.length > 0 && (
           <div className="mt-6 space-y-3">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-ink">
-              Photo Gallery
+              {isVenue ? "Photos" : "Photo Gallery"}
             </h4>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
               {photos.map((url, i) => (
