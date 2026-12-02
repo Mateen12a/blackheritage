@@ -66,13 +66,14 @@ export function PastEventProof({ event }: PastEventProofProps) {
 
   return (
     <Reveal className="mt-12">
+      <span id={isVenue ? "venue" : undefined} className="block scroll-mt-24" aria-hidden="true" />
       <div className="rounded-xl border border-hairline/80 bg-surface/60 p-6 sm:p-8">
         <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-2">
           <div>
             <p className="eyebrow">{isVenue ? "The venue" : "From past editions"}</p>
             <p className="mt-2 text-sm text-muted-ink max-w-2xl">
               {isVenue
-                ? "Where the night happens, so you know what to expect when you arrive."
+                ? "So you know what to expect when you arrive."
                 : "Photos and footage from previous events organized by this host."}
             </p>
           </div>

@@ -65,17 +65,21 @@ export interface BookingQuoteResult {
   promoApplied: boolean;
   promoMessage: string;
   ticketType: string;
+  addons?: { name: string; quantity: number; unitKobo: number }[];
 }
 
+export type AddonPick = { name: string; quantity: number };
+
 /** Server-computed pricing. Debounced by the caller. */
-export function useBookingQuote(eventId: string | null, tierName: string, quantity: number, promoCode: string) {
+export function useBookingQuote(eventId: string | null, tierName: string, quantity: number, promoCode: string, addons: AddonPick[] = []) {
+  const picked = addons.filter((a) => a.quantity > 0);
   return useQuery<BookingQuoteResult>({
-    queryKey: ["/api/bookings/quote", eventId, tierName, quantity, promoCode.trim().toUpperCase()],
+    queryKey: ["/api/bookings/quote", eventId, tierName, quantity, promoCode.trim().toUpperCase(), picked.map((a) => `${a.name}:${a.quantity}`).join("|")],
     queryFn: async () => {
       const res = await fetch("/api/bookings/quote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId, tierName, quantity, promoCode: promoCode.trim().toUpperCase() || undefined }),
+        body: JSON.stringify({ eventId, tierName, quantity, promoCode: promoCode.trim().toUpperCase() || undefined, addons: picked.length ? picked : undefined }),
         credentials: "include",
       });
       if (!res.ok) {
@@ -112,6 +116,7 @@ export function useInitiateBooking() {
       eventId: string;
       tierName: string;
       quantity: number;
+      addons?: AddonPick[];
       name: string;
       email: string;
       promoCode?: string;

@@ -20,6 +20,8 @@ interface TicketTier {
   sold?: number;
   saleOpen?: boolean | string | null;
   saleClose?: string | null;
+  /** Set on an add-on: the tier it is sold with. Never priced on its own. */
+  addonFor?: string | null;
 }
 
 /** Fields the API attaches to event payloads beyond the stored schema. */
@@ -45,7 +47,7 @@ export function formatNaira(kobo: number): string {
 /** Tiers that are actually on sale right now. */
 function openTiers(event: Event): TicketTier[] {
   return parseTiers(event).filter(
-    (t) => t && isTierOnSale(t) && Number(t.capacity || 0) > 0,
+    (t) => t && !t.addonFor && isTierOnSale(t) && Number(t.capacity || 0) > 0,
   );
 }
 

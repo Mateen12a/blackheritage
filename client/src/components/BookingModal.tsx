@@ -61,7 +61,13 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
   useEffect(() => {
     if (!isOpen) return;
     if (initialTier) {
-      setSelectedTier(initialTier);
+      // Tapping an add-on (e.g. "Extra person") opens the ticket it rides on.
+      let start = initialTier;
+      try {
+        const hit = JSON.parse(event.ticketTypes || "[]").find((t: any) => t?.name === initialTier);
+        if (hit?.addonFor) start = String(hit.addonFor);
+      } catch { /* keep the tapped name */ }
+      setSelectedTier(start);
       setTierLocked(true);
     } else {
       setTierLocked(false);
@@ -85,6 +91,12 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
     }
   }, [event]);
 
+  // Add-on tiers ride on another tier ("Extra person" on "Per Family"): they
+  // are not choices of their own, they are counted inside the parent's order.
+  const mainTypes = React.useMemo(() => ticketTypes.filter((t: any) => !t?.addonFor), [ticketTypes]);
+  const [addonQty, setAddonQty] = useState<Record<string, number>>({});
+  useEffect(() => setAddonQty({}), [selectedTier, isOpen]);
+
   // Start fetching Paystack the moment the dialog opens, not on page load.
   useEffect(() => {
     if (isOpen) void loadPaystack();
@@ -95,10 +107,10 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
     if (ticketTypes.length > 0 && !selectedTier && !(isOpen && initialTier)) {
       // Start on the first tier a buyer can actually pick (an ended Early
       // Bird or a not-yet-open Regular is shown but can't be bought).
-      const buyable = ticketTypes.find(
+      const buyable = mainTypes.find(
         (t: any) => tierSaleState(t) === "on" && Number(t.capacity || 0) - Number(t.sold || 0) > 0,
       );
-      setSelectedTier((buyable || ticketTypes[0]).name);
+      setSelectedTier((buyable || mainTypes[0] || ticketTypes[0]).name);
     }
   }, [ticketTypes, selectedTier, isOpen, initialTier]);
 
@@ -119,11 +131,16 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
     return () => clearTimeout(t);
   }, [promoCode]);
 
+  const addonTiers = ticketTypes.filter((t: any) => t?.addonFor && String(t.addonFor) === selectedTier);
+  const addonPicks = addonTiers
+    .map((t: any) => ({ name: String(t.name), quantity: addonQty[t.name] || 0 }))
+    .filter((a: { quantity: number }) => a.quantity > 0);
   const quote = useBookingQuote(
     isOpen ? String(event.id) : null,
     selectedTier,
     quantity,
     debouncedPromo,
+    addonPicks,
   );
   const pricing = quote.data;
   const promoFailed = promoTouched && debouncedPromo.trim().length > 2 && quote.isError;
@@ -190,6 +207,7 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
         eventId: String(event.id),
         tierName: selectedTier,
         quantity,
+        addons: addonPicks.length ? addonPicks : undefined,
         name: name.trim(),
         email: email.trim(),
         promoCode: debouncedPromo.trim().toUpperCase() || undefined,
@@ -315,7 +333,7 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
 
             <section className="space-y-2" aria-label="Ticket type">
               <div role="radiogroup" className="rounded-md border border-hairline divide-y divide-hairline overflow-hidden">
-                {ticketTypes.map((type: any) => {
+                {mainTypes.map((type: any) => {
                   const remaining = Math.max(0, Number(type.capacity || 0) - Number(type.sold || 0));
                   const saleState = tierSaleState(type);
                   const saleClosed = saleState === "closed" || saleState === "off";
@@ -374,7 +392,7 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
                   );
                 })}
               </div>
-              {tierLocked && ticketTypes.length > 1 && (
+              {tierLocked && mainTypes.length > 1 && (
                 <button
                   type="button"
                   onClick={() => setTierLocked(false)}
@@ -410,6 +428,45 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
                   </button>
                 </div>
               </div>
+
+              {/* Add-ons for this ticket: same order, one payment. */}
+              {addonTiers.map((t: any) => {
+                const left = Math.max(0, Number(t.capacity || 0) - Number(t.sold || 0));
+                const n = addonQty[t.name] || 0;
+                const max = Math.min(20, left);
+                const set = (v: number) => setAddonQty((m) => ({ ...m, [t.name]: Math.max(0, Math.min(max, v)) }));
+                return (
+                  <div key={t.name} className="flex items-center justify-between gap-3 pt-3 border-t border-hairline">
+                    <span className="min-w-0">
+                      <span className="block text-sm text-ink">{t.name} <span className="text-muted-ink">· {naira(Number(t.price || 0))} each</span></span>
+                      <span className="block text-xs text-muted-ink">
+                        {left <= 0 ? "None left" : t.description || "Optional, added to this order"}
+                      </span>
+                    </span>
+                    <div className="flex items-center rounded-md border border-hairline shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => set(n - 1)}
+                        disabled={n <= 0}
+                        className="press w-10 h-10 grid place-items-center text-ink disabled:opacity-30"
+                        aria-label={`One fewer ${t.name}`}
+                      >
+                        <Minus className="w-4 h-4" />
+                      </button>
+                      <span className="w-8 text-center font-medium text-ink tabular-nums" aria-live="polite">{n}</span>
+                      <button
+                        type="button"
+                        onClick={() => set(n + 1)}
+                        disabled={n >= max}
+                        className="press w-10 h-10 grid place-items-center text-ink disabled:opacity-30"
+                        aria-label={`One more ${t.name}`}
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </section>
 
             <section className="space-y-4" aria-label="Your details">
@@ -585,8 +642,16 @@ export function BookingModal({ event, isOpen, onClose, initialTier }: BookingMod
                 <span className="text-muted-ink">
                   {pricing ? `${pricing.quantity} × ${pricing.ticketType}` : "Tickets"}
                 </span>
-                <span className="text-ink tabular-nums">{pricing ? naira(pricing.subtotalKobo) : "..."}</span>
+                <span className="text-ink tabular-nums">
+                  {pricing ? naira(pricing.unitPriceKobo * pricing.quantity) : "..."}
+                </span>
               </div>
+              {(pricing?.addons || []).map((a) => (
+                <div key={a.name} className="flex justify-between">
+                  <span className="text-muted-ink">{`${a.quantity} × ${a.name}`}</span>
+                  <span className="text-ink tabular-nums">{naira(a.unitKobo * a.quantity)}</span>
+                </div>
+              ))}
               {pricing && pricing.discountKobo > 0 && (
                 <div className="flex justify-between">
                   <span className="text-muted-ink">Promo discount</span>

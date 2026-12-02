@@ -20,7 +20,7 @@ import Stripe from "stripe";
 import bcrypt from "bcryptjs";
 import { User, TicketModel, ScanEventModel, PlatformSettingModel, BookingModel, WaitlistModel, NativeSponsorModel, OrganizerLeadModel } from "./models";
 import mongoose from "mongoose";
-import { fulfillBooking, quoteBooking, validatePromo, getPlatformSettings, createGateSale, previewPlatformFee } from "./booking";
+import { fulfillBooking, quoteBooking, validatePromo, getPlatformSettings, createGateSale, previewPlatformFee, adjustTierSeats, bookingSeatLines } from "./booking";
 import { initializePayment, verifyPayment, refundPayment, activeGateway, isPaystackConfigured, isPaystackSignatureValid } from "./payments";
 import { buildTicketPdf, generateTicketCode } from "./tickets";
 import { seedPlatform } from "./seed";
@@ -2061,8 +2061,11 @@ export async function registerRoutes(
   // ── Quote: server-computed pricing for the booking modal ──
   app.post("/api/bookings/quote", async (req, res) => {
     try {
-      const { eventId, tierName, quantity, promoCode } = req.body;
-      const result = await quoteBooking({ eventId, tierName, quantity: Number(quantity), promoCode });
+      const { eventId, tierName, quantity, promoCode, addons } = req.body;
+      const cleanAddons = Array.isArray(addons)
+        ? addons.slice(0, 5).map((a: any) => ({ name: String(a?.name || "").slice(0, 60), quantity: Math.max(0, Math.min(20, Math.floor(Number(a?.quantity) || 0))) }))
+        : undefined;
+      const result = await quoteBooking({ eventId, tierName, quantity: Number(quantity), promoCode, addons: cleanAddons });
       if (!result.ok) return res.status(400).json({ message: result.message });
       res.json(result.quote);
     } catch (err: any) {
@@ -2093,33 +2096,26 @@ export async function registerRoutes(
         tierName: input.tierName,
         quantity: input.quantity,
         promoCode: input.promoCode,
+        addons: input.addons,
       });
       if (!result.ok || !result.quote) {
         return res.status(400).json({ message: result.message });
       }
       const quote = result.quote;
+      const seatLines = bookingSeatLines({ ticketType: input.tierName, quantity: input.quantity, addons: quote.addons });
 
-      // Atomically hold seats: re-check then increment. ticketTypes is a JSON
-      // string column, so Mongo array filters don't apply; the re-read closes
-      // most of the race window and finalize re-validates against availability.
-      const fresh = await storage.getEvent(String(event.id));
-      if (!fresh) return res.status(404).json({ message: "That event no longer exists, or the link is wrong." });
-      const freshTiers = JSON.parse(fresh.ticketTypes || "[]");
-      const freshTier = freshTiers.find((t: any) => t.name === input.tierName);
-      if (!freshTier || freshTier.sold + input.quantity > freshTier.capacity) {
-        return res.status(409).json({ message: `Only ${freshTier ? freshTier.capacity - freshTier.sold : 0} left in ${input.tierName}. Someone was faster.` });
-      }
-      freshTier.sold = Number(freshTier.sold || 0) + input.quantity;
-      await storage.updateEvent(String(event.id), {
-        ticketTypes: JSON.stringify(freshTiers),
-        capacity: Math.max(0, Number(fresh.capacity) - input.quantity),
-      });
+      // Hold seats on the main tier and every add-on: re-read, re-check, then
+      // increment. ticketTypes is a JSON string column, so Mongo array filters
+      // don't apply; the re-read closes most of the race window.
+      const hold = await adjustTierSeats(String(event.id), seatLines, 1);
+      if (!hold.ok) return res.status(409).json({ message: hold.message });
 
       const reference = `BH-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
       const user = req.user as any;
       const booking: any = await storage.createBooking({
         eventId: String(event.id),
         quantity: input.quantity,
+        addons: quote.addons.length ? quote.addons : undefined,
         totalAmount: quote.totalKobo,
         serviceFeeKobo: quote.serviceFeeKobo,
         buyerPlatformFeeKobo: quote.buyerPaysPlatform ? quote.platformFeeKobo : null,
@@ -2311,7 +2307,7 @@ export async function registerRoutes(
           });
         } catch (psErr: any) {
           // Release held seats so the event is not left with phantom holds
-          await releaseHeldSeats(String(event.id), quote.ticketType, input.quantity);
+          await releaseHeldSeats(String(event.id), seatLines);
           await BookingModel.deleteOne({ _id: booking._id }).catch(() => {});
           console.error("Payment init failed:", psErr);
           return res.status(502).json({ message: "Payment gateway is not responding. Try again in a moment." });
@@ -2335,17 +2331,10 @@ export async function registerRoutes(
     }
   });
 
-  async function releaseHeldSeats(eventId: string, tierName: string, quantity: number) {
+  // Gives back every seat an order held: the main tier and its add-ons.
+  async function releaseHeldSeats(eventId: string, lines: { name: string; quantity: number }[]) {
     try {
-      const event = await storage.getEvent(eventId);
-      if (!event) return;
-      const tiers = JSON.parse(event.ticketTypes || "[]");
-      const tier = tiers.find((t: any) => t.name === tierName);
-      if (tier) tier.sold = Math.max(0, Number(tier.sold || 0) - quantity);
-      await storage.updateEvent(eventId, {
-        ticketTypes: JSON.stringify(tiers),
-        capacity: Number(event.capacity) + quantity,
-      });
+      await adjustTierSeats(eventId, lines, -1);
     } catch (err) {
       console.error("Seat release failed:", err);
     }
@@ -2367,7 +2356,7 @@ export async function registerRoutes(
           { new: true }
         );
         if (updated) {
-          await releaseHeldSeats(String(b.eventId), (b as any).ticketType, b.quantity);
+          await releaseHeldSeats(String(b.eventId), bookingSeatLines(b as any));
           released++;
         }
       }
@@ -2501,7 +2490,7 @@ export async function registerRoutes(
 
         if (booking && booking.status === "pending") {
           await BookingModel.findByIdAndUpdate(booking._id ?? booking.id, { status: "abandoned" });
-          await releaseHeldSeats(String(booking.eventId), booking.ticketType, booking.quantity);
+          await releaseHeldSeats(String(booking.eventId), bookingSeatLines(booking));
         }
       }
 
@@ -3068,13 +3057,9 @@ export async function registerRoutes(
       // Void all tickets from this booking and restore tier availability
       const { TicketModel: TM } = await import("./models");
       await TM.updateMany({ bookingId: booking._id ?? booking.id, status: "valid" }, { $set: { status: "void" } });
-      const ev = await storage.getEvent(String(booking.eventId));
-      if (ev) {
-        const tiers = JSON.parse(ev.ticketTypes || "[]");
-        const tier = tiers.find((t: any) => t.name === booking.ticketType);
-        if (tier) tier.sold = Math.max(0, Number(tier.sold || 0) - Number(booking.quantity));
-        await storage.updateEvent(String(ev.id), { ticketTypes: JSON.stringify(tiers) });
-      }
+      // Restore availability on the main tier and any add-ons (capacity
+      // counter untouched here, as before).
+      await adjustTierSeats(String(booking.eventId), bookingSeatLines(booking as any), -1, { touchCapacity: false });
       await BookingModel.findByIdAndUpdate((booking as any)._id || booking.id, { status: "cancelled" });
 
       try {

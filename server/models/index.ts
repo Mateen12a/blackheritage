@@ -301,6 +301,9 @@ const BookingSchema: Schema = new Schema({
   eventId: { type: Schema.Types.ObjectId, ref: 'Event', required: true },
   ticketType: { type: String, default: 'Regular' }, // Added ticketType
   quantity: { type: Number, required: true },
+  // Add-on tiers bought with the main tier in this order (e.g. "Extra person").
+  // Their seats are held, minted and released alongside the main tier's.
+  addons: { type: [{ _id: false, name: String, quantity: Number, unitKobo: Number }], default: undefined },
   totalAmount: { type: Number, required: true },
   status: { type: String, enum: ['pending', 'paid', 'cancelled', 'abandoned'], default: 'pending' },
   paymentIntentId: { type: String },

@@ -270,6 +270,15 @@ export default function EventDetails() {
   const price =
     event.price > 0 ? "₦" + (event.price / 100).toLocaleString() : "Free";
   const showCounts = (event as any).showRemainingCounts !== false;
+  const venuePhotos: string[] = (() => {
+    if ((event as any).galleryKind !== "venue") return [];
+    try {
+      const g = JSON.parse((event as any).gallery || "[]");
+      return Array.isArray(g) ? g.filter((u) => typeof u === "string" && !/\.(mp4|webm|mov)(\?|$)/i.test(u)) : [];
+    } catch {
+      return [];
+    }
+  })();
   const showAttendeeCount = (event as any).showAttendeeCount === true;
   const waitlistEnabled = (event as any).waitlistEnabled === true;
   const themeVars = useEventThemeVars(event);
@@ -282,7 +291,7 @@ export default function EventDetails() {
   const brand = (event as any).branding || null;
   const soldOut =
     ticketTypes.length > 0 &&
-    ticketTypes.every((t: any) => Math.max(0, Number(t.capacity || 0) - Number(t.sold || 0)) <= 0);
+    ticketTypes.filter((t: any) => !t?.addonFor).every((t: any) => Math.max(0, Number(t.capacity || 0) - Number(t.sold || 0)) <= 0);
 
   // `pulse` is computed above the early returns; the
   // organizer's showAttendeeCount flag decides whether any of it renders.
@@ -536,6 +545,27 @@ export default function EventDetails() {
                   <div>
                     <dt className="eyebrow">Location</dt>
                     <dd className="mt-1.5 text-ink">{event.location}</dd>
+                    {/* Venue photos sit with the address: guests see the
+                        place before they decide, not at the bottom of the page. */}
+                    {venuePhotos.length > 0 && (
+                      <dd className="mt-3 flex gap-2 overflow-x-auto no-scrollbar max-w-full">
+                        {venuePhotos.slice(0, 4).map((src, i) => (
+                          <a
+                            key={src}
+                            href="#venue"
+                            className="press relative h-20 w-28 shrink-0 overflow-hidden rounded-md border border-hairline bg-surface-2"
+                            aria-label={`Venue photo ${i + 1}`}
+                          >
+                            <FadeImg src={src} alt="" className="h-full w-full object-cover" />
+                            {i === 3 && venuePhotos.length > 4 && (
+                              <span className="absolute inset-0 grid place-items-center bg-black/55 text-sm font-medium text-white">
+                                +{venuePhotos.length - 4}
+                              </span>
+                            )}
+                          </a>
+                        ))}
+                      </dd>
+                    )}
                     <dd className="mt-1.5">
                       <a
                         href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(event.location || "")}`}

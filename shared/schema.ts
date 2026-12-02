@@ -527,12 +527,16 @@ export const ticketTierSchema = z.object({
   description: z.string().max(200).optional(),
   opensAt: z.string().optional(), // ISO date; sale window start
   closesAt: z.string().optional(), // ISO date; sale window end
+  addonFor: z.string().max(60).nullable().optional(), // add-on: the tier it is sold with
 });
 
 export const bookingInitiateSchema = z.object({
   eventId: z.string().min(1),
   tierName: z.string().min(1).max(60),
   quantity: z.number().int().min(1).max(10),
+  // Add-on tiers (a tier whose addonFor names this tier), bought in the same
+  // order: "Per Family" + 2x "Extra person" is one payment, one booking.
+  addons: z.array(z.object({ name: z.string().min(1).max(60), quantity: z.number().int().min(0).max(20) })).max(5).optional(),
   name: z.string().trim().min(2, "Enter the ticket holder's name").max(120),
   email: z.string().trim().regex(EMAIL_PATTERN, EMAIL_HINT),
   promoCode: z.string().trim().max(40).optional(),

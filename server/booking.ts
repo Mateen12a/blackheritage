@@ -49,9 +49,20 @@ export async function fulfillBooking(bookingId: string): Promise<FulfillmentResu
   const eventTitle = (event as any)?.title || "Event";
   const tiers: any[] = JSON.parse((event as any)?.ticketTypes || "[]");
 
-  // Mint one seat record per quantity
+  // Mint one seat record per quantity: the main tier first, then each add-on
+  // (an "Extra person" gets their own scannable ticket at the gate).
   const tickets: any[] = [];
-  const qty = (booking as any).quantity || 1;
+  const mainQty = (booking as any).quantity || 1;
+  const mainTier = tiers.find((t: any) => t.name === (booking as any).ticketType);
+  const seatPlan: { tierName: string; unitKobo: number }[] = [];
+  for (let i = 0; i < mainQty; i++) {
+    seatPlan.push({ tierName: (booking as any).ticketType || "General", unitKobo: Number(mainTier?.price || 0) });
+  }
+  for (const a of ((booking as any).addons || []) as BookingAddon[]) {
+    for (let i = 0; i < Number(a.quantity || 0); i++) seatPlan.push({ tierName: a.name, unitKobo: Number(a.unitKobo || 0) });
+  }
+  const qty = seatPlan.length;
+  const listKobo = seatPlan.reduce((s, p) => s + p.unitKobo, 0);
   for (let i = 0; i < qty; i++) {
     let code = generateTicketCode();
     // Codes are unique-indexed; retry on the astronomically unlikely collision
@@ -62,10 +73,14 @@ export async function fulfillBooking(bookingId: string): Promise<FulfillmentResu
           eventId: booking.eventId,
           bookingId: booking._id,
           seat: i + 1,
-          tierName: (booking as any).ticketType || "General",
+          tierName: seatPlan[i].tierName,
           attendeeName: (booking as any).name,
           attendeeEmail: (booking as any).email,
-          amountPaid: Math.round(((booking as any).totalAmount || 0) / qty),
+          // Split what was paid by each seat's list price, so a ₦5,000 add-on
+          // is not recorded as costing the same as a ₦25,000 family ticket.
+          amountPaid: listKobo > 0
+            ? Math.round(((booking as any).totalAmount || 0) * (seatPlan[i].unitKobo / listKobo))
+            : Math.round(((booking as any).totalAmount || 0) / qty),
           status: "valid",
         });
         tickets.push(doc);
@@ -249,8 +264,12 @@ export async function fulfillBooking(bookingId: string): Promise<FulfillmentResu
             eventDate: new Date((event as any).date),
             buyerName: (booking as any).name || "Guest",
             buyerEmail: (booking as any).email || "",
-            tierName: (booking as any).ticketType || "General",
-            quantity: qty,
+            // The email reads "Sold: 1× Per Family + 2× Extra person".
+            tierName: [
+              (booking as any).ticketType || "General",
+              ...(((booking as any).addons || []) as BookingAddon[]).filter((a) => a.quantity > 0).map((a) => `${a.quantity}× ${a.name}`),
+            ].join(" + "),
+            quantity: mainQty,
             totalKobo: total,
             bookingRef: (booking as any).paymentReference || String(booking._id).slice(-8).toUpperCase(),
             branding: (event as any)?.branding || null,
@@ -384,6 +403,65 @@ export interface BookingQuote {
   promoMessage: string;
   ticketType: string;
   promoId?: string;
+  /** Add-ons priced into this order (only those with quantity > 0). */
+  addons: BookingAddon[];
+}
+
+export interface BookingAddon {
+  name: string;
+  quantity: number;
+  unitKobo: number;
+}
+
+/** Tiers sold only alongside `parentName` (their `addonFor` names it). */
+export function addonTiersFor(tiers: any[], parentName: string): any[] {
+  return tiers.filter((t) => t && t.addonFor && String(t.addonFor) === parentName);
+}
+
+/** Every tier a booking holds seats on: the main tier plus its add-ons. */
+export function bookingSeatLines(booking: { ticketType?: string; quantity?: number; addons?: { name: string; quantity: number }[] | null }): { name: string; quantity: number }[] {
+  const lines = [{ name: String(booking.ticketType || ""), quantity: Number(booking.quantity || 0) }];
+  for (const a of booking.addons || []) {
+    if (a && a.name && Number(a.quantity) > 0) lines.push({ name: String(a.name), quantity: Number(a.quantity) });
+  }
+  return lines;
+}
+
+/**
+ * Hold (delta > 0) or release (delta < 0) seats for every line of an order
+ * on the event's tier JSON and its capacity counter. A hold refuses, and
+ * changes nothing, when any line no longer fits.
+ */
+export async function adjustTierSeats(
+  eventId: string,
+  lines: { name: string; quantity: number }[],
+  direction: 1 | -1,
+  opts: { touchCapacity?: boolean } = {},
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const fresh = await EventModel.findById(eventId).lean();
+  if (!fresh) return { ok: false, message: "That event no longer exists, or the link is wrong." };
+  const tiers: any[] = JSON.parse((fresh as any).ticketTypes || "[]");
+  let total = 0;
+  for (const line of lines) {
+    if (line.quantity <= 0) continue;
+    const tier = tiers.find((t) => t.name === line.name);
+    if (!tier) {
+      if (direction === 1) return { ok: false, message: `${line.name} is no longer on sale.` };
+      continue;
+    }
+    const sold = Number(tier.sold || 0);
+    if (direction === 1 && sold + line.quantity > Number(tier.capacity || 0)) {
+      return { ok: false, message: `Only ${Math.max(0, Number(tier.capacity || 0) - sold)} left in ${line.name}. Someone was faster.` };
+    }
+    tier.sold = Math.max(0, sold + direction * line.quantity);
+    total += line.quantity;
+  }
+  const set: any = { ticketTypes: JSON.stringify(tiers) };
+  if (opts.touchCapacity !== false) {
+    set.capacity = Math.max(0, Number((fresh as any).capacity || 0) - direction * total);
+  }
+  await EventModel.updateOne({ _id: (fresh as any)._id }, { $set: set });
+  return { ok: true };
 }
 
 export async function quoteBooking(input: {
@@ -391,6 +469,7 @@ export async function quoteBooking(input: {
   tierName: string;
   quantity: number;
   promoCode?: string;
+  addons?: { name: string; quantity: number }[];
 }): Promise<{ ok: boolean; message?: string; quote?: BookingQuote }> {
   const event = await EventModel.findById(input.eventId).lean();
   if (!event) return { ok: false, message: "Event not found" };
@@ -407,19 +486,44 @@ export async function quoteBooking(input: {
   const tiers: any[] = JSON.parse((event as any).ticketTypes || "[]");
   const tier = tiers.find((t) => t.name === input.tierName);
   if (!tier) return { ok: false, message: "Choose a ticket tier" };
-  if (tier.saleClose && new Date(tier.saleClose).getTime() < Date.now()) {
-    return { ok: false, message: `Sales for ${tier.name} closed on ${new Date(tier.saleClose).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos" })}` };
-  }
-  if (tier.saleOpen && new Date(tier.saleOpen).getTime() > Date.now()) {
-    return { ok: false, message: `Sales for ${tier.name} open on ${new Date(tier.saleOpen).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos" })}` };
-  }
+  // An add-on is never an order on its own.
+  if (tier.addonFor) return { ok: false, message: `${tier.name} is added to a ${tier.addonFor} ticket. Choose ${tier.addonFor} first.` };
+  const windowProblem = (t: any): string | null => {
+    if (t.saleClose && new Date(t.saleClose).getTime() < Date.now()) {
+      return `Sales for ${t.name} closed on ${new Date(t.saleClose).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos" })}`;
+    }
+    if (t.saleOpen && new Date(t.saleOpen).getTime() > Date.now()) {
+      return `Sales for ${t.name} open on ${new Date(t.saleOpen).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos" })}`;
+    }
+    return null;
+  };
+  const tierProblem = windowProblem(tier);
+  if (tierProblem) return { ok: false, message: tierProblem };
 
   const available = Math.max(0, Number(tier.capacity || 0) - Number(tier.sold || 0));
   if (input.quantity > available) {
     return { ok: false, message: `Only ${available} ticket${available === 1 ? "" : "s"} left for ${tier.name}` };
   }
 
-  const subtotal = Math.round(Number(tier.price) * input.quantity);
+  // Add-ons ride on this tier: same order, same payment.
+  const allowed = addonTiersFor(tiers, tier.name);
+  const addons: BookingAddon[] = [];
+  for (const want of input.addons || []) {
+    const qty = Math.floor(Number(want?.quantity || 0));
+    if (qty <= 0) continue;
+    const addon = allowed.find((t) => t.name === want.name);
+    if (!addon) return { ok: false, message: `${want.name} can't be added to ${tier.name}.` };
+    const problem = windowProblem(addon);
+    if (problem) return { ok: false, message: problem };
+    const left = Math.max(0, Number(addon.capacity || 0) - Number(addon.sold || 0));
+    if (qty > left) return { ok: false, message: `Only ${left} ${addon.name} left` };
+    if (addons.some((a) => a.name === addon.name)) continue;
+    addons.push({ name: addon.name, quantity: qty, unitKobo: Math.round(Number(addon.price || 0)) });
+  }
+  const addonQty = addons.reduce((s, a) => s + a.quantity, 0);
+  const addonKobo = addons.reduce((s, a) => s + a.unitKobo * a.quantity, 0);
+
+  const subtotal = Math.round(Number(tier.price) * input.quantity) + addonKobo;
   let discount = 0;
   let promoApplied = false;
   let promoMessage = "";
@@ -441,7 +545,7 @@ export async function quoteBooking(input: {
   const ticketsKobo = subtotal - discount;
   const policy = feePolicy(event as any);
   const platformFeeKobo = policy.platform && ticketsKobo > 0
-    ? await previewPlatformFee((event as any).organizerId, input.quantity, ticketsKobo)
+    ? await previewPlatformFee((event as any).organizerId, input.quantity + addonQty, ticketsKobo)
     : 0;
   const beforeProcessing = ticketsKobo + platformFeeKobo;
   const charged = policy.processing && ticketsKobo > 0 ? grossUpForPaystack(beforeProcessing) : beforeProcessing;
@@ -465,6 +569,7 @@ export async function quoteBooking(input: {
       promoMessage,
       ticketType: tier.name,
       promoId,
+      addons,
     },
   };
 }

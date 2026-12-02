@@ -350,6 +350,57 @@ async function api(method, path, body, useCookie = true) {
   const earlybird = (promoRes.json || []).find((p) => p.code === "EARLYBIRD");
   ok("promo usage counted", earlybird && earlybird.usedCount >= 1, "used=" + (earlybird?.usedCount ?? "none"));
 
+  // ── 25b. Add-ons: an extra that rides on a ticket is one order, one
+  // payment, its own scannable ticket, and never sold alone.
+  {
+    const evNow = (await api("GET", "/api/events/" + event.id)).json || event;
+    const baseTiers = JSON.parse(evNow.ticketTypes || "[]");
+    const parent = baseTiers.find((t) => t.name === tier.name) || baseTiers[0];
+    const withAddon = baseTiers.filter((t) => t.name !== "E2E Extra").concat([
+      { name: "E2E Extra", price: 500000, capacity: 5, sold: 0, addonFor: parent.name },
+    ]);
+    let p = await api("PATCH", "/api/events/" + event.id, { ticketTypes: JSON.stringify(withAddon) });
+    ok("addon: organizer saves an add-on tier", p.status === 200, "status=" + p.status);
+
+    let q = await api("POST", "/api/bookings/quote", { eventId: event.id, tierName: "E2E Extra", quantity: 1 });
+    ok("addon: cannot be bought alone", q.status === 400, "status=" + q.status);
+
+    const plain = await api("POST", "/api/bookings/quote", { eventId: event.id, tierName: parent.name, quantity: 1 });
+    q = await api("POST", "/api/bookings/quote", { eventId: event.id, tierName: parent.name, quantity: 1, addons: [{ name: "E2E Extra", quantity: 2 }] });
+    ok("addon: quote adds 2 x price to the subtotal",
+      q.status === 200 && q.json.subtotalKobo === plain.json.subtotalKobo + 1000000 && (q.json.addons || [])[0]?.quantity === 2,
+      JSON.stringify(q.json).slice(0, 200));
+
+    q = await api("POST", "/api/bookings/quote", { eventId: event.id, tierName: parent.name, quantity: 1, addons: [{ name: "E2E Extra", quantity: 9 }] });
+    ok("addon: capacity enforced", q.status === 400, "status=" + q.status);
+
+    const init = await api("POST", "/api/bookings/initiate", {
+      eventId: event.id, tierName: parent.name, quantity: 1, addons: [{ name: "E2E Extra", quantity: 2 }],
+      name: "Addon Buyer", email: "addon@example.com",
+    });
+    ok("addon: initiate", init.status === 201 && init.json?.reference, JSON.stringify(init.json).slice(0, 140));
+    const held = JSON.parse(((await api("GET", "/api/events/" + event.id)).json || {}).ticketTypes || "[]").find((t) => t.name === "E2E Extra");
+    ok("addon: seats held on the add-on tier", held && held.sold === 2, JSON.stringify(held));
+
+    if (init.json?.reference) {
+      await paystackWebhook(init.json.reference, init.json.totalKobo);
+      const fin = await api("POST", "/api/bookings/finalize", { reference: init.json.reference });
+      const names = (fin.json?.tickets || []).map((t) => t.tierName);
+      ok("addon: 1 main + 2 add-on tickets minted",
+        fin.status === 200 && names.length === 3 && names.filter((n) => n === "E2E Extra").length === 2,
+        JSON.stringify(names));
+
+      // Refund gives the add-on seats back too.
+      const refund = await api("POST", "/api/bookings/" + fin.json.bookingId + "/refund");
+      const after = JSON.parse(((await api("GET", "/api/events/" + event.id)).json || {}).ticketTypes || "[]").find((t) => t.name === "E2E Extra");
+      ok("addon: refund releases add-on seats", refund.status === 200 && after && after.sold === 0, JSON.stringify(after));
+    }
+
+    // Leave the flagship as we found it.
+    const cleanup = JSON.parse(((await api("GET", "/api/events/" + event.id)).json || {}).ticketTypes || "[]").filter((t) => t.name !== "E2E Extra");
+    await api("PATCH", "/api/events/" + event.id, { ticketTypes: JSON.stringify(cleanup) });
+  }
+
   // ── 26. Selling preferences: organizer toggles are honored end to end ──
   // Organizer flips the settings on the flagship.
   r = await api("PATCH", "/api/events/" + event.id + "/settings", {

@@ -251,9 +251,13 @@ export function TicketStubs({
 }) {
   if (tiers.length === 0) return null;
   const now = Date.now();
+  // Add-ons ("Extra person") are not tickets of their own: they show inside
+  // the ticket they ride on and are picked at checkout.
+  const mainTiers = tiers.filter((t) => !t?.addonFor);
   return (
     <div className="mt-3 flex flex-col gap-3">
-      {tiers.map((t, i) => {
+      {mainTiers.map((t, i) => {
+        const addons = tiers.filter((a) => a?.addonFor && String(a.addonFor) === String(t.name));
         const cap = Math.max(0, Number(t.capacity || 0));
         const left = Math.max(0, cap - Number(t.sold || 0));
         const state = tierSaleState(t, now);
@@ -304,6 +308,12 @@ export function TicketStubs({
                   <span className="mt-1 block text-[11px] font-medium" style={{ color: accent }}>Only {left} left</span>
                 </span>
               ) : null}
+              {addons.map((a) => (
+                <span key={String(a.name)} className="mt-2 block text-xs text-ink/80">
+                  + {String(a.name).trim()} {Number(a.price) > 0 ? naira(Number(a.price)) : "free"} each
+                  <span className="text-muted-ink">, add at checkout</span>
+                </span>
+              ))}
             </span>
             {/* Perforated tear line between the ticket and its stub */}
             <span aria-hidden="true" className="w-0 border-l-2 border-dashed border-white/15 my-3" />

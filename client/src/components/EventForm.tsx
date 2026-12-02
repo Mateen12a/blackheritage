@@ -174,7 +174,14 @@ export function EventForm({ initialData, onSubmit, isLoading, allowDraft = true 
 
   const updateTicketType = (index: number, field: string, value: any) => {
     const newTypes = [...ticketTypes];
+    const before = newTypes[index]?.name;
     newTypes[index] = { ...newTypes[index], [field]: value };
+    // Renaming a ticket keeps its add-ons attached to it.
+    if (field === "name" && before) {
+      for (let j = 0; j < newTypes.length; j++) {
+        if (newTypes[j]?.addonFor === before) newTypes[j] = { ...newTypes[j], addonFor: value };
+      }
+    }
     setTicketTypes(newTypes);
   };
 
@@ -1087,6 +1094,31 @@ export function EventForm({ initialData, onSubmit, isLoading, allowDraft = true 
                     <p className="mt-2 text-xs text-muted-foreground">
                       Leave both dates empty to sell until the event. For an Early Bird, set when sales end; for the Regular that follows, set when it goes on sale.
                     </p>
+                  )}
+                  {/* Add-on: an extra that rides on another ticket (e.g. "Extra
+                      person" on "Per Family"). It is picked inside that ticket's
+                      checkout, never bought alone. */}
+                  {ticketTypes.filter((o: any, j: number) => j !== index && o.name?.trim() && !o.addonFor).length > 0 && (
+                    <div className="mt-4 space-y-2 max-w-sm">
+                      <label className="text-xs text-muted-foreground uppercase font-bold">Sold as</label>
+                      <Select
+                        value={type.addonFor || "own"}
+                        onValueChange={(v) => updateTicketType(index, 'addonFor', v === "own" ? null : v)}
+                      >
+                        <SelectTrigger className="h-11 bg-background border-white/10 text-white"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="own">Its own ticket</SelectItem>
+                          {ticketTypes
+                            .filter((o: any, j: number) => j !== index && o.name?.trim() && !o.addonFor)
+                            .map((o: any) => (
+                              <SelectItem key={o.name} value={o.name}>Add-on to {o.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        An add-on shows inside that ticket and is added at checkout, like an extra person on a family ticket.
+                      </p>
+                    </div>
                   )}
                 </Card>
               );
