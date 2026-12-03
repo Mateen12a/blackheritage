@@ -1,4 +1,5 @@
 import { useEvent } from "@/hooks/use-events";
+import { cheapestPriceKobo, formatNaira } from "@/lib/event-price";
 import { pixel } from "@/lib/pixel";
 import { salesCloseAt } from "@shared/schema";
 import { lazy, Suspense } from "react";
@@ -267,8 +268,11 @@ export default function EventDetails() {
     }
   })();
 
-  const price =
-    event.price > 0 ? "₦" + (event.price / 100).toLocaleString() : "Free";
+  // Cheapest tier on sale right now, so a closed Early Bird stops being the headline price.
+  const cheapestKobo = cheapestPriceKobo(event);
+  const price = cheapestKobo
+    ? formatNaira(cheapestKobo)
+    : event.price > 0 ? formatNaira(event.price) : "Free";
   const showCounts = (event as any).showRemainingCounts !== false;
   const venuePhotos: string[] = (() => {
     if ((event as any).galleryKind !== "venue") return [];

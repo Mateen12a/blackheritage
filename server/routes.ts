@@ -340,9 +340,10 @@ export async function registerRoutes(
         try {
           const tiers = JSON.parse((event as any).ticketTypes || "[]");
           const tierPrices = tiers
-            .filter((t: any) => t && isTierOnSale(t) && Number(t.price) > 0)
+            .filter((t: any) => t && !t.addonFor && isTierOnSale(t) && Number(t.price) > 0)
             .map((t: any) => Math.round(Number(t.price) / 100));
-          if (tierPrices.length) minPrice = Math.min(minPrice === 0 ? Infinity : minPrice, ...tierPrices);
+          // The stored price is the cheapest tier ever (a closed Early Bird), so on-sale tiers win outright.
+          if (tierPrices.length) minPrice = Math.min(...tierPrices);
         } catch { /* keep legacy price */ }
 
         const ld = {
